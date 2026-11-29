@@ -292,8 +292,8 @@
 				"SWIFT_VERSION" = "5.0";
 				"TARGETED_DEVICE_FAMILY" = "1";
 				"CODE_SIGN_STYLE" = "Automatic";
-				"CURRENT_PROJECT_VERSION" = "17";
-				"MARKETING_VERSION" = "1.12.0";
+				"CURRENT_PROJECT_VERSION" = "18";
+				"MARKETING_VERSION" = "1.12.1";
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"SUPPORTS_MACCATALYST" = "NO";
 				"SWIFT_EMIT_LOC_STRINGS" = "YES";
@@ -318,8 +318,8 @@
 				"SWIFT_VERSION" = "5.0";
 				"TARGETED_DEVICE_FAMILY" = "1";
 				"CODE_SIGN_STYLE" = "Automatic";
-				"CURRENT_PROJECT_VERSION" = "17";
-				"MARKETING_VERSION" = "1.12.0";
+				"CURRENT_PROJECT_VERSION" = "18";
+				"MARKETING_VERSION" = "1.12.1";
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"SUPPORTS_MACCATALYST" = "NO";
 				"SWIFT_EMIT_LOC_STRINGS" = "YES";
@@ -372,8 +372,8 @@
 				"SWIFT_VERSION" = "5.0";
 				"TARGETED_DEVICE_FAMILY" = "1";
 				"CODE_SIGN_STYLE" = "Automatic";
-				"CURRENT_PROJECT_VERSION" = "17";
-				"MARKETING_VERSION" = "1.12.0";
+				"CURRENT_PROJECT_VERSION" = "18";
+				"MARKETING_VERSION" = "1.12.1";
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"SUPPORTS_MACCATALYST" = "NO";
 				"SWIFT_EMIT_LOC_STRINGS" = "YES";
@@ -398,8 +398,8 @@
 				"SWIFT_VERSION" = "5.0";
 				"TARGETED_DEVICE_FAMILY" = "1";
 				"CODE_SIGN_STYLE" = "Automatic";
-				"CURRENT_PROJECT_VERSION" = "17";
-				"MARKETING_VERSION" = "1.12.0";
+				"CURRENT_PROJECT_VERSION" = "18";
+				"MARKETING_VERSION" = "1.12.1";
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"SUPPORTS_MACCATALYST" = "NO";
 				"SWIFT_EMIT_LOC_STRINGS" = "YES";
