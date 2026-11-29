@@ -109,6 +109,7 @@ struct RootView: View {
 
 final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UIView.appearance().tintColor = Theme.accent
         UNUserNotificationCenter.current().delegate = self
         return true
     }

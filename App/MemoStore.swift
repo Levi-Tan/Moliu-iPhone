@@ -5,6 +5,7 @@ import CryptoKit
 @MainActor final class MemoStore: ObservableObject {
     @Published var account: Account?
     @Published var memos: [Memo] = []
+    @Published var spaces: [MemosSpace] = []
     @Published var archived: [Memo] = []
     @Published var pending: [PendingMemo] = []
     @Published var loading = false
@@ -20,7 +21,7 @@ import CryptoKit
     private let monitor = NWPathMonitor()
     private var generation = UUID()
     private let imageCache = NSCache<NSString, NSData>()
-    private struct Cache: Codable { var accountKey: String; var memos: [Memo]; var pending: [PendingMemo]; var draft: String; var lastSync: Date?; var draftPhotos: [PendingPhoto]?; var defaultVisibility: String?; var draftVisibility: String? }
+    private struct Cache: Codable { var accountKey: String; var memos: [Memo]; var spaces: [MemosSpace]?; var pending: [PendingMemo]; var draft: String; var lastSync: Date?; var draftPhotos: [PendingPhoto]?; var defaultVisibility: String?; var draftVisibility: String? }
     private var cacheURL: URL? {
         guard let account else { return nil }
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Moliu", isDirectory: true)
@@ -42,12 +43,12 @@ import CryptoKit
         generation = UUID(); self.client = client; account = client.account; demo = false
         archived = []; imageCache.removeAllObjects()
         defaultVisibility = "PRIVATE"; draftVisibility = nil
-        memos = []; pending = []; draft = ""; draftPhotos = []; lastSync = nil
+        memos = []; spaces = []; pending = []; draft = ""; draftPhotos = []; lastSync = nil
         if let url = cacheURL, let data = try? Data(contentsOf: url) {
             do {
                 let cache = try JSONDecoder().decode(Cache.self, from: data)
                 guard cache.accountKey == account?.key else { return }
-                memos = cache.memos; pending = cache.pending; draft = cache.draft; lastSync = cache.lastSync
+                memos = cache.memos; spaces = cache.spaces ?? []; pending = cache.pending; draft = cache.draft; lastSync = cache.lastSync
                 draftPhotos = cache.draftPhotos ?? []
                 defaultVisibility = cache.defaultVisibility ?? "PRIVATE"
                 draftVisibility = cache.draftVisibility
@@ -70,7 +71,7 @@ import CryptoKit
         guard !demo, let url = cacheURL, let account else { return demo }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(Cache(accountKey: account.key, memos: memos, pending: pending, draft: draft, lastSync: lastSync, draftPhotos: draftPhotos, defaultVisibility: defaultVisibility, draftVisibility: draftVisibility))
+            let data = try JSONEncoder().encode(Cache(accountKey: account.key, memos: memos, spaces: spaces, pending: pending, draft: draft, lastSync: lastSync, draftPhotos: draftPhotos, defaultVisibility: defaultVisibility, draftVisibility: draftVisibility))
             try data.write(to: url, options: [.atomic, .completeFileProtection])
             return true
         } catch { self.error = "无法保存到本机，请保留编辑器中的文字：\(error.localizedDescription)"; return false }
@@ -90,6 +91,9 @@ import CryptoKit
             await refreshDefaultVisibility()
             try await flush(client: client, run: run)
             guard generation == run else { return }
+            let fetchedSpaces = (try? await client.listSpaces()) ?? spaces
+            guard generation == run else { return }
+            spaces = fetchedSpaces
             var all: [Memo] = []; var token = ""; var seen = Set<String>()
             repeat {
                 let page = try await client.list(pageToken: token)
@@ -97,6 +101,15 @@ import CryptoKit
                 all += page.memos; token = page.next
                 if !token.isEmpty && !seen.insert(token).inserted { throw ClientError.invalidResponse }
             } while !token.isEmpty
+            for space in spaces {
+                var spaceToken = ""; var spaceSeen = Set<String>()
+                repeat {
+                    guard let page = try? await client.list(pageToken: spaceToken, space: space.name) else { break }
+                    guard generation == run else { return }
+                    all += page.memos; spaceToken = page.next
+                    if !spaceToken.isEmpty && !spaceSeen.insert(spaceToken).inserted { break }
+                } while !spaceToken.isEmpty
+            }
             guard generation == run else { return }
             memos = Dictionary(all.map { ($0.name, $0) }, uniquingKeysWith: { _, new in new }).values.sorted { $0.date > $1.date }
             lastSync = Date(); _ = persist()
@@ -109,15 +122,16 @@ import CryptoKit
         guard let value = try? await client.defaultVisibility(), generation == run else { return }
         defaultVisibility = value; _ = persist()
     }
-    func enqueue(_ content: String, photos: [PendingPhoto] = [], visibility: String = "PRIVATE", clearDraft: Bool = true) async -> Bool {
+    func enqueue(_ content: String, photos: [PendingPhoto] = [], visibility: String = "PRIVATE", space: String? = nil, clearDraft: Bool = true) async -> Bool {
         var text = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !photos.isEmpty else { return false }
         if text.isEmpty { text = "📷" }
+        let normalizedSpace = space?.isEmpty == true ? nil : space
         if demo {
-            memos.insert(Memo(name: "demo/" + UUID().uuidString, content: text, createTime: ISO8601DateFormatter().string(from: Date())), at: 0)
+            memos.insert(Memo(name: "demo/" + UUID().uuidString, content: text, createTime: ISO8601DateFormatter().string(from: Date()), visibility: visibility, space: normalizedSpace), at: 0)
             if clearDraft { draft = ""; draftPhotos = []; draftVisibility = nil }; return true
         }
-        let item = PendingMemo(content: text, photos: photos, visibility: visibility)
+        let item = PendingMemo(content: text, photos: photos, visibility: visibility, space: normalizedSpace)
         pending.append(item)
         let previousDraft = draft; let previousPhotos = draftPhotos; let previousVisibility = draftVisibility
         if clearDraft { draft = ""; draftPhotos = []; draftVisibility = nil }
@@ -233,6 +247,32 @@ import CryptoKit
             return try JSONDecoder().decode(InsightReport.self, from: data)
         } catch ClientError.http(let code, _) where [404, 405, 501].contains(code) {
             throw NSError(domain: "Moliu", code: code, userInfo: [NSLocalizedDescriptionKey: "此 Memos 服务尚未安装墨流 AI 扩展，请先部署公开 fork 中的扩展。现有 AI 配置可以直接复用。"])
+        }
+    }
+    func spaceTitle(for spaceName: String?) -> String? {
+        guard let spaceName, !spaceName.isEmpty else { return nil }
+        return spaces.first { $0.name == spaceName }?.title
+    }
+    func createSpace(title: String, description: String = "") async -> MemosSpace? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if demo {
+            let space = MemosSpace(name: "spaces/demo-\(UUID().uuidString.prefix(6))", title: trimmed, description: description, currentUserRole: "ADMIN", memberCount: 1)
+            spaces.append(space)
+            return space
+        }
+        guard let client else { return nil }
+        let run = generation
+        do {
+            let created = try await client.createSpace(title: trimmed, description: description)
+            guard generation == run else { return nil }
+            spaces.removeAll { $0.name == created.name }
+            spaces.append(created)
+            _ = persist()
+            return created
+        } catch {
+            if generation == run && !RequestFailure.isCancellation(error) { self.error = error.localizedDescription }
+            return nil
         }
     }
     func suggestedTags(content: String) async throws -> [String] {

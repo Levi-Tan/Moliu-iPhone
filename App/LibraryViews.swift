@@ -5,23 +5,55 @@ struct TagsView: View {
     @EnvironmentObject private var store: MemoStore
     var select: (String) -> Void
     @State private var search = ""
+    private var matchingTags: [(String, Int)] {
+        store.tags.filter { search.isEmpty || $0.0.localizedCaseInsensitiveContains(search) }
+    }
     var body: some View {
-        List {
-            Section("\(store.tags.count) 个标签") {
-                ForEach(store.tags.filter { search.isEmpty || $0.0.localizedCaseInsensitiveContains(search) }, id: \.0) { tag in
-                    Button { select(tag.0) } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "number").foregroundStyle(Theme.green)
-                            Text(tag.0).foregroundStyle(.primary)
-                            Spacer()
-                            Text("\(tag.1)").font(.caption).foregroundStyle(.tertiary)
-                            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
-                        }.padding(.vertical, 7)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("查找标签", text: $search)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .accessibilityLabel("清空标签搜索")
                     }
                 }
-                if store.tags.isEmpty { Text("暂无标签").foregroundStyle(.secondary) }
+                .font(.subheadline)
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                if matchingTags.isEmpty {
+                    ContentUnavailableView(store.tags.isEmpty ? "暂无标签" : "没有匹配的标签", systemImage: "number")
+                        .padding(.top, 36)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(matchingTags.enumerated()), id: \.element.0) { index, tag in
+                            Button { select(tag.0) } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "number").foregroundStyle(Theme.green)
+                                    Text(tag.0).foregroundStyle(.primary)
+                                    Spacer()
+                                    Text("\(tag.1)").font(.caption).foregroundStyle(.tertiary)
+                                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                                }
+                                .padding(.horizontal, 16).padding(.vertical, 14)
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            if index < matchingTags.count - 1 {
+                                Divider().padding(.leading, 44)
+                            }
+                        }
+                    }
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
             }
-        }.searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "查找标签")
+            .padding(.horizontal, Theme.pageInset).padding(.vertical, 12)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Theme.background)
     }
 }
 
@@ -132,8 +164,28 @@ struct SettingsView: View {
                     LabeledContent("已加载记录", value: "\(store.memos.count) 条")
                     LabeledContent("本机待同步", value: "\(store.pending.count) 条")
                     if let date = store.lastSync { LabeledContent("最近同步", value: date.formatted(date: .abbreviated, time: .shortened)) }
-                    Button("立即同步", systemImage: "arrow.triangle.2.circlepath") { Task { await store.refresh() } }.disabled(store.loading || store.syncing || store.demo)
-                    Button("导出文字备份", systemImage: "square.and.arrow.up") { exporting = true }
+                    Button {
+                        Task { await store.refresh() }
+                    } label: {
+                        HStack(spacing: 10) {
+                            if store.loading || store.syncing {
+                                ProgressView().controlSize(.small).tint(Theme.green)
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                            }
+                            Text(store.loading || store.syncing ? "正在同步…" : "立即同步")
+                        }
+                        .foregroundStyle(store.loading || store.syncing || store.demo ? Color.secondary : Theme.green)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.loading || store.syncing || store.demo)
+                    Button {
+                        exporting = true
+                    } label: {
+                        Label("导出文字备份", systemImage: "square.and.arrow.up")
+                            .foregroundStyle(Theme.green)
+                    }
+                    .buttonStyle(.plain)
                 }
                 Section {
                     NavigationLink { AboutView() } label: { Label("关于墨流", systemImage: "info.circle") }

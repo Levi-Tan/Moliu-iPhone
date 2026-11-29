@@ -10,6 +10,9 @@ struct HomeView: View {
     @FocusState private var searchFocused: Bool
     @State private var selectedTag: String?
     @State private var selectedDate: Date?
+    @State private var selectedSpace: String?
+    @State private var creatingSpace = false
+    @State private var newSpaceTitle = ""
     @State private var settings = false
     @State private var statsExpanded = false
     @StateObject private var motion = ComposerMotion()
@@ -73,9 +76,28 @@ struct HomeView: View {
             }
         }
         .onChange(of: statsExpanded) { _, expanded in
-            if expanded && tab != 0 { tab = 0 }
+            if expanded && tab != 0 { switchTab(0) }
         }
         .sheet(isPresented: $settings) { SettingsView() }
+        .alert("新建空间", isPresented: $creatingSpace) {
+            TextField("空间名称，例如 日程", text: $newSpaceTitle)
+            Button("取消", role: .cancel) { newSpaceTitle = "" }
+            Button("创建") {
+                let title = newSpaceTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                newSpaceTitle = ""
+                guard !title.isEmpty else { return }
+                Task {
+                    if let created = await store.createSpace(title: title) {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+                            selectedSpace = created.name
+                            selectedTag = nil
+                            selectedDate = nil
+                            tab = 0
+                        }
+                    }
+                }
+            }
+        }
         .task {
             await store.refresh()
             #if DEBUG
@@ -84,8 +106,15 @@ struct HomeView: View {
         }
     }
 
+    private func switchTab(_ next: Int) {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+            tab = next
+        }
+    }
+
     private func openEditor() {
-        tab = 0; settings = false; searchFocused = false
+        if tab != 0 { switchTab(0) }
+        settings = false; searchFocused = false
         motion.open()
     }
 
@@ -98,12 +127,12 @@ struct HomeView: View {
         switch tab {
         case 1: return "标签"
         case 2: return "回顾"
-        default: return "墨流"
+        default: return store.spaceTitle(for: selectedSpace) ?? "墨流"
         }
     }
 
     private var floatingComposer: some View {
-        ComposerView(initial: route.prefill, captureID: route.captureID, embedded: true,
+        ComposerView(initial: route.prefill, captureID: route.captureID, defaultSpace: selectedSpace, embedded: true,
                      closeRequested: motion.closing, onClose: requestClose)
             .frame(maxWidth: .infinity)
             .frame(maxHeight: motion.presented ? nil : 56, alignment: .top)
@@ -119,16 +148,29 @@ struct HomeView: View {
 
     private var page: some View {
         NavigationStack {
-            Group {
-                switch tab {
-                case 1:
-                    TagsView { tag in selectedTag = tag; selectedDate = nil; tab = 0 }
-                case 2:
+            ZStack {
+                memosTimeline
+                    .opacity(tab == 0 ? 1 : 0)
+                    .offset(y: tab == 0 ? 0 : 8)
+                    .allowsHitTesting(tab == 0)
+                    .accessibilityHidden(tab != 0)
+
+                if tab == 1 {
+                    TagsView { tag in
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+                            selectedTag = tag; selectedDate = nil; selectedSpace = nil; tab = 0
+                        }
+                    }
+                    .transition(.opacity.combined(with: .offset(y: 10)))
+                }
+
+                if tab == 2 {
                     ReviewView()
-                default:
-                    memosTimeline
+                        .transition(.opacity.combined(with: .offset(y: 10)))
                 }
             }
+            .animation(.spring(response: 0.30, dampingFraction: 0.90), value: tab)
+            .background(Theme.background)
             .navigationTitle(sectionTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -140,21 +182,43 @@ struct HomeView: View {
                 ToolbarItem(placement: .principal) {
                     Menu {
                         Button {
-                            tab = 0; selectedTag = nil; selectedDate = nil; statsExpanded = false
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+                                tab = 0; selectedSpace = nil; selectedTag = nil; selectedDate = nil; statsExpanded = false
+                            }
                         } label: {
-                            Label("全部记录 · \(store.memos.count)", systemImage: tab == 0 && selectedTag == nil && selectedDate == nil ? "checkmark" : "rectangle.stack")
+                            Label("全部记录 · \(store.memos.count)", systemImage: tab == 0 && selectedSpace == nil && selectedTag == nil && selectedDate == nil ? "checkmark" : "rectangle.stack")
                         }
-                        Button { tab = 1 } label: {
+                        Button { switchTab(1) } label: {
                             Label("标签 · \(store.tags.count)", systemImage: tab == 1 ? "checkmark" : "number")
                         }
-                        Button { tab = 2 } label: {
+                        Button { switchTab(2) } label: {
                             Label("回顾", systemImage: tab == 2 ? "checkmark" : "clock.arrow.circlepath")
+                        }
+                        if !store.spaces.isEmpty || store.account?.api == "/api" {
+                            Section("空间") {
+                                ForEach(store.spaces) { space in
+                                    let count = store.memos.filter { $0.space == space.name }.count
+                                    Button {
+                                        withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+                                            selectedSpace = space.name; selectedTag = nil; selectedDate = nil; tab = 0
+                                        }
+                                    } label: {
+                                        Label("\(space.title) · \(count)", systemImage: tab == 0 && selectedSpace == space.name ? "checkmark" : "square.stack.3d.up")
+                                    }
+                                }
+                                Button {
+                                    newSpaceTitle = ""
+                                    creatingSpace = true
+                                } label: {
+                                    Label("新建空间…", systemImage: "plus")
+                                }
+                            }
                         }
                         Divider()
                         Toggle("记录活动", isOn: $statsExpanded)
                     } label: {
                         HStack(spacing: 5) {
-                            Text(sectionTitle).font(.headline)
+                            Text(sectionTitle).font(.headline).contentTransition(.numericText())
                             Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
                         }
                         .foregroundStyle(.primary)
@@ -172,12 +236,19 @@ struct HomeView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 if !store.pending.isEmpty { pendingSection }
-                if selectedTag != nil || selectedDate != nil {
+                if selectedTag != nil || selectedDate != nil || selectedSpace != nil {
                     HStack {
+                        if let spaceTitle = store.spaceTitle(for: selectedSpace) {
+                            Label(spaceTitle, systemImage: "square.stack.3d.up").font(.subheadline)
+                        }
                         if let selectedTag { Text("# " + selectedTag).font(.subheadline) }
                         Spacer()
                         Text("\(filtered.count) 条").font(.caption).foregroundStyle(.secondary)
-                        Button { selectedTag = nil; selectedDate = nil } label: { Image(systemName: "xmark").frame(width: 32, height: 32) }
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
+                                selectedTag = nil; selectedDate = nil; selectedSpace = nil
+                            }
+                        } label: { Image(systemName: "xmark").frame(width: 32, height: 32) }
                             .accessibilityLabel("清除筛选")
                     }.foregroundStyle(Theme.green).padding(.horizontal, 4)
                 }
@@ -197,14 +268,7 @@ struct HomeView: View {
                     }
                 }
         }
-        .coordinateSpace(name: "timelineScroll")
-        .onPreferenceChange(TimelineOffsetKey.self) { minY in
-            if minY > 26 && !searchVisible {
-                withAnimation(.easeOut(duration: 0.2)) { searchVisible = true }
-            } else if minY < -28 && searchVisible && search.isEmpty && !searchFocused {
-                withAnimation(.easeOut(duration: 0.2)) { searchVisible = false }
-            }
-        }
+        .modifier(PullSearchScrollModifier(searchVisible: $searchVisible, search: $search, searchFocused: searchFocused))
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.background)
         .refreshable { await store.refresh() }
@@ -233,21 +297,20 @@ struct HomeView: View {
             .font(.subheadline)
             .padding(.horizontal, 12).padding(.vertical, 10)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            if searchFocused || !search.isEmpty {
-                Button("取消") {
-                    search = ""
-                    searchFocused = false
-                    withAnimation(.easeOut(duration: 0.2)) { searchVisible = false }
-                }
-                .font(.subheadline)
-                .foregroundStyle(Theme.green)
+            Button("取消") {
+                search = ""
+                searchFocused = false
+                withAnimation(.easeOut(duration: 0.2)) { searchVisible = false }
             }
+            .font(.subheadline)
+            .foregroundStyle(Theme.green)
         }
     }
 
-    private var hasFilter: Bool { !search.isEmpty || selectedTag != nil || selectedDate != nil }
+    private var hasFilter: Bool { !search.isEmpty || selectedTag != nil || selectedDate != nil || selectedSpace != nil }
     private var filtered: [Memo] {
         store.memos.filter { memo in
+            (selectedSpace == nil || memo.space == selectedSpace) &&
             (selectedTag == nil || memo.extractedTags.contains { $0 == selectedTag || $0.hasPrefix((selectedTag ?? "") + "/") }) &&
             (selectedDate == nil || Calendar.current.isDate(memo.date, inSameDayAs: selectedDate ?? memo.date)) &&
             (search.isEmpty || memo.content.localizedCaseInsensitiveContains(search))
@@ -268,11 +331,17 @@ struct HomeView: View {
         }.padding(16).background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
     }
 
+    private var capturePlaceholder: String {
+        if !store.draft.isEmpty || !store.draftPhotos.isEmpty { return "继续上次的草稿" }
+        if let spaceTitle = store.spaceTitle(for: selectedSpace) { return "在「\(spaceTitle)」中记一条…" }
+        return "此刻，想记点什么？"
+    }
+
     private var captureBar: some View {
         Button { route.compose = true } label: {
             HStack(spacing: 12) {
                 Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.green)
-                Text(store.draft.isEmpty && store.draftPhotos.isEmpty ? "此刻，想记点什么？" : "继续上次的草稿")
+                Text(capturePlaceholder)
                     .font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
             }
@@ -302,6 +371,36 @@ struct HomeView: View {
                 if item.id != store.pending.last?.id { Divider() }
             }
         }.padding(18).background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+private struct PullSearchScrollModifier: ViewModifier {
+    @Binding var searchVisible: Bool
+    @Binding var search: String
+    var searchFocused: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top
+            } action: { _, offset in
+                if offset < -10 && !searchVisible {
+                    withAnimation(.easeOut(duration: 0.2)) { searchVisible = true }
+                } else if offset > 36 && searchVisible && search.isEmpty && !searchFocused {
+                    withAnimation(.easeOut(duration: 0.2)) { searchVisible = false }
+                }
+            }
+        } else {
+            content
+                .coordinateSpace(name: "timelineScroll")
+                .onPreferenceChange(TimelineOffsetKey.self) { minY in
+                    if minY > 14 && !searchVisible {
+                        withAnimation(.easeOut(duration: 0.2)) { searchVisible = true }
+                    } else if minY < -36 && searchVisible && search.isEmpty && !searchFocused {
+                        withAnimation(.easeOut(duration: 0.2)) { searchVisible = false }
+                    }
+                }
+        }
     }
 }
 

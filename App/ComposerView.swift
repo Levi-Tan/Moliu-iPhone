@@ -8,12 +8,14 @@ struct ComposerView: View {
     var memo: Memo? = nil
     var initial: String = ""
     var captureID: UUID? = nil
+    var defaultSpace: String? = nil
     var embedded = false
     var closeRequested = false
     var onClose: (() -> Void)? = nil
     @State private var text = ""
     @State private var visibility = "PRIVATE"
     @State private var visibilityChosen = false
+    @State private var selectedSpace = ""
     @State private var busy = false
     @State private var tags = false
     @State private var confirmClose = false
@@ -241,15 +243,47 @@ struct ComposerView: View {
                 Menu {
                     Picker("可见性", selection: Binding(get: { visibility }, set: { visibility = $0; visibilityChosen = true })) {
                         Label("仅自己可见", systemImage: "lock").tag("PRIVATE")
+                        if !selectedSpace.isEmpty {
+                            Label("空间成员可见", systemImage: "square.stack.3d.up").tag("SPACE")
+                        }
                         Label("登录用户可见", systemImage: "person.2").tag("PROTECTED")
                         Label("公开", systemImage: "globe").tag("PUBLIC")
-                        if !["PRIVATE", "PROTECTED", "PUBLIC"].contains(visibility) {
-                            Text(visibility == "SPACE" ? "保留空间可见性" : "保留原可见性").tag(visibility)
+                        if !["PRIVATE", "PROTECTED", "PUBLIC", "SPACE"].contains(visibility) {
+                            Text("保留原可见性").tag(visibility)
                         }
                     }
                 } label: {
                     Image(systemName: visibilitySymbol).frame(width: 24, height: 28)
                 }.disabled(busy).accessibilityLabel("设置可见性")
+                if !store.spaces.isEmpty {
+                    Menu {
+                        Button {
+                            selectedSpace = ""
+                            if visibility == "SPACE" { visibility = store.defaultVisibility }
+                        } label: {
+                            Label("个人", systemImage: selectedSpace.isEmpty ? "checkmark" : "person")
+                        }
+                        ForEach(store.spaces) { space in
+                            Button {
+                                selectedSpace = space.name
+                                if !visibilityChosen { visibility = "SPACE" }
+                            } label: {
+                                Label(space.title, systemImage: selectedSpace == space.name ? "checkmark" : "square.stack.3d.up")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "square.stack.3d.up").font(.system(size: 13))
+                            if let title = store.spaceTitle(for: selectedSpace) {
+                                Text(title).font(.caption).lineLimit(1)
+                            }
+                        }
+                        .foregroundStyle(selectedSpace.isEmpty ? Color.secondary : Theme.green)
+                        .padding(.horizontal, selectedSpace.isEmpty ? 4 : 8)
+                        .padding(.vertical, 4)
+                        .background(selectedSpace.isEmpty ? Color.clear : Theme.green.opacity(0.1), in: Capsule())
+                    }.disabled(busy).accessibilityLabel("选择空间")
+                }
             }
             Menu {
                 Button("插入待办", systemImage: "checklist") { insert("\n- [ ] ") }
@@ -295,7 +329,8 @@ struct ComposerView: View {
         guard !initialized else { return }
         text = memo?.content ?? (initial.isEmpty ? store.draft : (store.draft.isEmpty ? initial : store.draft + "\n\n" + initial))
         photos = memo == nil ? store.draftPhotos : []
-        visibility = memo?.visibility ?? store.draftVisibility ?? store.defaultVisibility
+        selectedSpace = memo?.space ?? defaultSpace ?? ""
+        visibility = memo?.visibility ?? store.draftVisibility ?? (selectedSpace.isEmpty ? store.defaultVisibility : "SPACE")
         visibilityChosen = memo == nil && store.draftVisibility != nil
         initialized = true
         #if DEBUG
@@ -317,7 +352,7 @@ struct ComposerView: View {
                 let change: String? = visibility == originalVisibility ? nil : visibility
                 success = await store.update(memo, content: text, visibility: change)
             } else {
-                success = await store.enqueue(text, photos: photos, visibility: visibility)
+                success = await store.enqueue(text, photos: photos, visibility: visibility, space: selectedSpace.isEmpty ? nil : selectedSpace)
             }
             busy = false
             if success {

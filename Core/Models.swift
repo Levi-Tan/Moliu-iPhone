@@ -12,6 +12,7 @@ public struct Memo: Codable, Identifiable, Equatable, Sendable {
     public var tags: [String]?
     public var attachments: [MemoAttachment]?
     public var parent: String?
+    public var space: String?
     public var id: String { name }
     public var date: Date { Self.parseDate(displayTime ?? createTime ?? "") ?? .distantPast }
     public var extractedTags: [String] {
@@ -25,9 +26,22 @@ public struct Memo: Codable, Identifiable, Equatable, Sendable {
         (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text)) ??
         (try? Date.ISO8601FormatStyle().parse(text))
     }
-    public init(name: String, content: String, createTime: String? = nil, creator: String? = nil, visibility: String? = "PRIVATE", pinned: Bool? = false) {
+    public init(name: String, content: String, createTime: String? = nil, creator: String? = nil, visibility: String? = "PRIVATE", pinned: Bool? = false, space: String? = nil) {
         self.name = name; self.content = content; self.createTime = createTime
-        self.creator = creator; self.visibility = visibility; self.pinned = pinned
+        self.creator = creator; self.visibility = visibility; self.pinned = pinned; self.space = space
+    }
+}
+
+public struct MemosSpace: Codable, Identifiable, Equatable, Hashable, Sendable {
+    public var name: String
+    public var title: String
+    public var description: String?
+    public var currentUserRole: String?
+    public var memberCount: Int?
+    public var id: String { name }
+    public init(name: String, title: String, description: String? = nil, currentUserRole: String? = nil, memberCount: Int? = nil) {
+        self.name = name; self.title = title; self.description = description
+        self.currentUserRole = currentUserRole; self.memberCount = memberCount
     }
 }
 
@@ -75,11 +89,13 @@ public struct PendingMemo: Codable, Identifiable, Sendable {
     public var createdAt: Date
     public var photos: [PendingPhoto]?
     public var visibility: String?
-    public init(content: String, photos: [PendingPhoto] = [], visibility: String = "PRIVATE") {
+    public var space: String?
+    public init(content: String, photos: [PendingPhoto] = [], visibility: String = "PRIVATE", space: String? = nil) {
         id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
         self.content = content; createdAt = Date()
         self.photos = photos
         self.visibility = visibility
+        self.space = space
     }
 }
 

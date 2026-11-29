@@ -18,6 +18,11 @@ struct MemoCard: View {
             HStack(spacing: 8) {
                 Label(visibilityLabel, systemImage: visibilitySymbol)
                     .lineLimit(1).layoutPriority(1)
+                if let spaceTitle = store.spaceTitle(for: memo.space) {
+                    Label(spaceTitle, systemImage: "square.stack.3d.up")
+                        .lineLimit(1)
+                        .foregroundStyle(Theme.green)
+                }
                 if memo.pinned == true { Image(systemName: "pin.fill").foregroundStyle(Theme.green).accessibilityLabel("已置顶") }
                 if memo.state == "ARCHIVED" { Image(systemName: "archivebox").accessibilityLabel("已归档") }
                 Spacer(minLength: 4)
@@ -80,33 +85,61 @@ struct MemoCard: View {
     private var bodyText: Text {
         Text(markdown).font(.system(size: 16))
     }
+    private var isTruncated: Bool {
+        collapsedTextHeight > 0 && fullTextHeight > collapsedTextHeight + 2
+    }
     private var memoText: some View {
         VStack(alignment: .leading, spacing: 4) {
             bodyText.lineSpacing(5).lineLimit(expanded ? nil : 6)
                 .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                 .background {
                     GeometryReader { size in
-                        Color.clear.onAppear { renderedTextHeight = size.size.height; if !expanded { collapsedTextHeight = size.size.height } }
-                            .onChange(of: size.size.height) { _, height in renderedTextHeight = height; if !expanded { collapsedTextHeight = height } }
+                        Color.clear
+                            .onAppear {
+                                renderedTextHeight = size.size.height
+                                if !expanded { collapsedTextHeight = size.size.height }
+                            }
+                            .onChange(of: size.size.height) { _, height in
+                                renderedTextHeight = height
+                                if !expanded { collapsedTextHeight = height }
+                            }
+                            .onChange(of: memo.content) { _, _ in
+                                renderedTextHeight = size.size.height
+                                if !expanded { collapsedTextHeight = size.size.height }
+                            }
                     }
                 }
-                .overlay(alignment: .topLeading) {
+                .background(alignment: .topLeading) {
                     bodyText.lineSpacing(5).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background { GeometryReader { size in Color.clear.preference(key: FullMemoHeightKey.self, value: size.size.height) } }
-                        .hidden().accessibilityHidden(true).allowsHitTesting(false)
+                        .background {
+                            GeometryReader { size in
+                                Color.clear
+                                    .onAppear { fullTextHeight = size.size.height }
+                                    .onChange(of: size.size.height) { _, height in fullTextHeight = height }
+                                    .onChange(of: memo.content) { _, _ in fullTextHeight = size.size.height }
+                            }
+                        }
+                        .opacity(0).accessibilityHidden(true).allowsHitTesting(false)
                 }
-                .onPreferenceChange(FullMemoHeightKey.self) { fullTextHeight = $0 }
-            if expanded || (collapsedTextHeight > 0 && fullTextHeight > collapsedTextHeight + 1) {
+            if expanded || isTruncated {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+                    withAnimation(.easeInOut(duration: 0.22)) { expanded.toggle() }
                 } label: {
-                    HStack(spacing: 4) { Text(expanded ? "收起" : "展开全文"); Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold)) }
-                        .font(.caption.weight(.medium)).padding(.vertical, 6).contentShape(Rectangle())
-                }.foregroundStyle(Theme.green).buttonStyle(.plain)
-                    .accessibilityLabel(expanded ? "收起正文" : "展开完整正文")
+                    HStack(spacing: 4) {
+                        Text(expanded ? "收起" : "展开全文")
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold))
+                    }
+                    .font(.caption.weight(.medium))
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .foregroundStyle(Theme.green)
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? "收起正文" : "展开完整正文")
             }
-        }.onChange(of: memo.content) { _, _ in expanded = false; collapsedTextHeight = 0; fullTextHeight = 0 }
+        }
+        .onChange(of: memo.id) { _, _ in expanded = false }
     }
     private var actions: some View {
         Menu {

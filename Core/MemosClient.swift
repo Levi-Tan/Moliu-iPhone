@@ -107,21 +107,53 @@ import Foundation
         return ["PRIVATE", "PROTECTED", "PUBLIC"].contains(value) ? value : "PRIVATE"
     }
 
-    public func list(pageToken: String = "", state: String = "NORMAL") async throws -> (memos: [Memo], next: String) {
+    public func listSpaces() async throws -> [MemosSpace] {
+        guard account.api == "/api" else { return [] }
+        do {
+            let data = try await request("/spaces", query: [URLQueryItem(name: "pageSize", value: "50")])
+            struct Page: Decodable { var spaces: [MemosSpace]? }
+            return try JSONDecoder().decode(Page.self, from: data).spaces ?? []
+        } catch let error as ClientError {
+            if case .http(let code, _) = error, [404, 405, 501].contains(code) { return [] }
+            throw error
+        }
+    }
+
+    public func createSpace(title: String, description: String = "") async throws -> MemosSpace {
+        guard account.api == "/api" else { throw ClientError.unsupported }
+        let data = try await request("/spaces", method: "POST", body: ["title": title, "description": description])
+        return try JSONDecoder().decode(MemosSpace.self, from: data)
+    }
+
+    public func list(pageToken: String = "", state: String = "NORMAL", space: String? = nil) async throws -> (memos: [Memo], next: String) {
         let user = account.user.name.split(separator: "/").last.map(String.init) ?? ""
         // creator_id is used by the stable /api/v1 filter grammar.
-        let filter = account.api == "/api/v1" ? "creator_id == \(user)" : "creator == \"\(account.user.name)\" && parent == null"
+        let filter: String
+        if account.api == "/api/v1" {
+            filter = "creator_id == \(user)"
+        } else if let space, !space.isEmpty {
+            filter = "space == \"\(space)\" && parent == null"
+        } else {
+            filter = "creator == \"\(account.user.name)\" && parent == null"
+        }
         let data = try await request("/memos", query: [URLQueryItem(name: "pageSize", value: "100"), URLQueryItem(name: "pageToken", value: pageToken), URLQueryItem(name: "state", value: state), URLQueryItem(name: "filter", value: filter)])
         struct Page: Decodable { var memos: [Memo]?; var nextPageToken: String? }
         let page = try JSONDecoder().decode(Page.self, from: data)
-        return ((page.memos ?? []).filter { $0.creator == account.user.name && (state == "ARCHIVED" ? $0.state == "ARCHIVED" : $0.state != "ARCHIVED") }, page.nextPageToken ?? "")
+        let items = (page.memos ?? []).filter { memo in
+            let stateMatches = state == "ARCHIVED" ? memo.state == "ARCHIVED" : memo.state != "ARCHIVED"
+            if let space, !space.isEmpty { return memo.space == space && stateMatches }
+            return memo.creator == account.user.name && stateMatches
+        }
+        return (items, page.nextPageToken ?? "")
     }
 
     public func create(_ pending: PendingMemo) async throws -> Memo {
         // A stable client ID makes retrying a timed-out write safe.
         var created: Memo
+        var body: [String: Any] = ["content": pending.content, "visibility": pending.visibility ?? "PRIVATE"]
+        if let space = pending.space, !space.isEmpty { body["space"] = space }
         do {
-            let data = try await request("/memos", method: "POST", body: ["content": pending.content, "visibility": pending.visibility ?? "PRIVATE"], query: [URLQueryItem(name: "memoId", value: pending.id)])
+            let data = try await request("/memos", method: "POST", body: body, query: [URLQueryItem(name: "memoId", value: pending.id)])
             created = try JSONDecoder().decode(Memo.self, from: data)
         } catch {
             let original = error
