@@ -1,5 +1,6 @@
 import SwiftUI
 import ImageIO
+import QuickLook
 
 struct MemoCard: View {
     @EnvironmentObject private var store: MemoStore
@@ -54,12 +55,24 @@ struct MemoCard: View {
             }
             if !markdown.characters.isEmpty { memoText }
             if let attachments = memo.attachments, !attachments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(attachments.filter { $0.type.hasPrefix("image/") }) { attachment in
-                            AttachmentThumbnail(attachment: attachment)
+                let images = attachments.filter { $0.type.hasPrefix("image/") }
+                let files = attachments.filter { !$0.type.hasPrefix("image/") }
+                if !images.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(images) { attachment in
+                                AttachmentThumbnail(attachment: attachment)
+                            }
                         }
                     }
+                }
+                if !files.isEmpty {
+                    VStack(spacing: 6) {
+                        ForEach(files) { attachment in
+                            FileAttachmentRow(attachment: attachment)
+                        }
+                    }
+                    .padding(.top, 2)
                 }
             }
         }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 18)
@@ -247,6 +260,85 @@ private struct RelatedMemosView: View {
                 }.padding(16)
             }.background(Theme.background).navigationTitle("相关记录").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+}
+
+private struct FileAttachmentRow: View {
+    @EnvironmentObject private var store: MemoStore
+    var attachment: MemoAttachment
+    @State private var loading = false
+    @State private var previewURL: URL?
+    @State private var error: String?
+
+    private var icon: String {
+        let lower = attachment.type.lowercased()
+        let ext = URL(fileURLWithPath: attachment.filename).pathExtension.lowercased()
+        if lower.contains("pdf") || ext == "pdf" { return "doc.richtext" }
+        if lower.hasPrefix("audio/") { return "waveform" }
+        if lower.hasPrefix("video/") { return "film" }
+        if lower.contains("zip") || ext == "zip" || ext == "rar" || ext == "7z" { return "doc.zipper" }
+        if lower.hasPrefix("text/") || ["md", "txt", "doc", "docx"].contains(ext) { return "doc.text" }
+        return "paperclip"
+    }
+
+    private var extLabel: String {
+        let ext = URL(fileURLWithPath: attachment.filename).pathExtension.uppercased()
+        return ext.isEmpty ? "FILE" : ext
+    }
+
+    var body: some View {
+        Button {
+            open()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(extLabel == "PDF" ? Color.red.opacity(0.85) : Theme.green)
+                    .frame(width: 28, height: 28)
+                    .background((extLabel == "PDF" ? Color.red : Theme.green).opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(attachment.filename.isEmpty ? attachment.name : attachment.filename)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let error {
+                        Text(error).font(.caption2).foregroundStyle(.red).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                Text(extLabel)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                if loading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(Theme.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(loading)
+        .quickLookPreview($previewURL)
+        .accessibilityLabel("预览附件 \(attachment.filename)")
+    }
+
+    private func open() {
+        loading = true; error = nil
+        Task { @MainActor in
+            defer { loading = false }
+            do {
+                previewURL = try await store.attachmentFileURL(attachment)
+            } catch {
+                if !RequestFailure.isCancellation(error) { self.error = error.localizedDescription }
+            }
         }
     }
 }

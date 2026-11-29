@@ -84,32 +84,65 @@ import CryptoKit
         loading = true
         defer { if generation == run { loading = false } }
         do {
-            let user = try await client.currentUser()
-            guard generation == run else { return }
-            client.account.user = user; account = client.account
-            try Vault.save(client.account)
-            await refreshDefaultVisibility()
             try await flush(client: client, run: run)
             guard generation == run else { return }
-            let fetchedSpaces = (try? await client.listSpaces()) ?? spaces
+
+            // Fetch first page of memos, user profile, spaces, and default visibility in parallel.
+            async let firstPageTask = client.list(pageToken: "")
+            async let userTask = client.currentUser()
+            async let spacesTask = client.listSpaces()
+            async let visibilityTask = client.defaultVisibility()
+
+            let firstPage = try await firstPageTask
             guard generation == run else { return }
-            spaces = fetchedSpaces
-            var all: [Memo] = []; var token = ""; var seen = Set<String>()
-            repeat {
+
+            // Immediately show latest memos from page 1 so newly written web memos appear right away.
+            if !firstPage.memos.isEmpty {
+                var merged = Dictionary(memos.map { ($0.name, $0) }, uniquingKeysWith: { _, new in new })
+                for item in firstPage.memos { merged[item.name] = item }
+                memos = merged.values.sorted { $0.date > $1.date }
+            }
+
+            if let user = try? await userTask, generation == run {
+                client.account.user = user; account = client.account
+                try? Vault.save(client.account)
+            }
+            if let value = try? await visibilityTask, generation == run {
+                defaultVisibility = value
+            }
+            if let fetchedSpaces = try? await spacesTask, generation == run {
+                spaces = fetchedSpaces
+            }
+
+            var all = firstPage.memos
+            var token = firstPage.next
+            var seen = Set<String>()
+            while !token.isEmpty {
+                if !seen.insert(token).inserted { throw ClientError.invalidResponse }
                 let page = try await client.list(pageToken: token)
                 guard generation == run else { return }
                 all += page.memos; token = page.next
-                if !token.isEmpty && !seen.insert(token).inserted { throw ClientError.invalidResponse }
-            } while !token.isEmpty
-            for space in spaces {
-                var spaceToken = ""; var spaceSeen = Set<String>()
-                repeat {
-                    guard let page = try? await client.list(pageToken: spaceToken, space: space.name) else { break }
-                    guard generation == run else { return }
-                    all += page.memos; spaceToken = page.next
-                    if !spaceToken.isEmpty && !spaceSeen.insert(spaceToken).inserted { break }
-                } while !spaceToken.isEmpty
             }
+
+            if !spaces.isEmpty {
+                let spaceNames = spaces.map(\.name)
+                await withTaskGroup(of: [Memo].self) { group in
+                    for spaceName in spaceNames {
+                        group.addTask {
+                            var collected: [Memo] = []
+                            var spaceToken = ""; var spaceSeen = Set<String>()
+                            repeat {
+                                guard let page = try? await client.list(pageToken: spaceToken, space: spaceName) else { break }
+                                collected += page.memos; spaceToken = page.next
+                                if !spaceToken.isEmpty && !spaceSeen.insert(spaceToken).inserted { break }
+                            } while !spaceToken.isEmpty
+                            return collected
+                        }
+                    }
+                    for await batch in group { all += batch }
+                }
+            }
+
             guard generation == run else { return }
             memos = Dictionary(all.map { ($0.name, $0) }, uniquingKeysWith: { _, new in new }).values.sorted { $0.date > $1.date }
             lastSync = Date(); _ = persist()
@@ -212,6 +245,19 @@ import CryptoKit
         guard account?.key == client.account.key else { throw CancellationError() }
         imageCache.setObject(data as NSData, forKey: key, cost: data.count)
         return data
+    }
+    func attachmentFileURL(_ attachment: MemoAttachment) async throws -> URL {
+        guard let client else { throw ClientError.invalidResponse }
+        let safeID = attachment.name.replacingOccurrences(of: "/", with: "_")
+        let safeName = attachment.filename.isEmpty ? "attachment" : URL(fileURLWithPath: attachment.filename).lastPathComponent
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MoliuAttachments", isDirectory: true).appendingPathComponent(safeID, isDirectory: true)
+        let destination = dir.appendingPathComponent(safeName)
+        if FileManager.default.fileExists(atPath: destination.path) { return destination }
+        let data = try await client.download(attachment)
+        guard account?.key == client.account.key else { throw CancellationError() }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try data.write(to: destination, options: .atomic)
+        return destination
     }
     func avatarData() async throws -> Data {
         guard let client else { throw ClientError.invalidResponse }

@@ -1,18 +1,17 @@
 import SwiftUI
 import UIKit
 
-/// Drives the floating composer card with a single GPU-friendly spring curve
-/// so open and close stay fluid at 120Hz without double-kicking or UITextView frame thrashing.
+/// Two clean beats: expand the bottom rounded box first, then let the keyboard lift it cleanly.
 @MainActor final class ComposerMotion: ObservableObject {
     @Published private(set) var mounted = false
     @Published private(set) var presented = false
     @Published private(set) var closing = false
     @Published private(set) var keyboardHeight: CGFloat = 0
-    private var lastKeyboardDuration: TimeInterval = 0.28
+    private var lastKeyboardDuration: TimeInterval = 0.25
     private var transition = UUID()
     private var completionTask: Task<Void, Never>?
 
-    private static let fluidSpring = Animation.spring(response: 0.36, dampingFraction: 0.90)
+    private static let expandAnimation = Animation.easeOut(duration: 0.20)
 
     func open() {
         completionTask?.cancel()
@@ -24,12 +23,12 @@ import UIKit
             mounted = true
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.transition == current, !self.closing else { return }
-                withAnimation(Self.fluidSpring) {
+                withAnimation(Self.expandAnimation) {
                     self.presented = true
                 }
             }
         } else if !presented {
-            withAnimation(Self.fluidSpring) {
+            withAnimation(Self.expandAnimation) {
                 presented = true
             }
         }
@@ -39,10 +38,10 @@ import UIKit
         guard mounted, !closing else { return }
         closing = true
         if keyboardHeight < 1 {
-            finishClosing(animation: Self.fluidSpring)
+            finishClosing(animation: .easeInOut(duration: 0.20))
             let current = transition
             completionTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(320))
+                try? await Task.sleep(for: .milliseconds(210))
                 guard !Task.isCancelled, let self, self.transition == current else { return }
                 self.keyboardHidden()
             }
@@ -58,9 +57,7 @@ import UIKit
         let reportedDuration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? lastKeyboardDuration
         if reportedDuration > 0 { lastKeyboardDuration = reportedDuration }
         let duration = closing && reportedDuration == 0 ? lastKeyboardDuration : reportedDuration
-        let animation: Animation = closing
-            ? .easeOut(duration: max(0.24, duration))
-            : Self.fluidSpring
+        let animation = Animation.easeOut(duration: max(0.22, duration))
         if closing && height < 1 {
             finishClosing(animation: animation)
         } else if abs(keyboardHeight - height) > 0.5 {

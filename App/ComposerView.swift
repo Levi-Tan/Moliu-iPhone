@@ -346,7 +346,11 @@ struct ComposerView: View {
     private func focusEditor() {
         focusTask?.cancel()
         focusTask = Task { @MainActor in
-            await Task.yield()
+            if embedded {
+                try? await Task.sleep(for: .milliseconds(180))
+            } else {
+                await Task.yield()
+            }
             guard !Task.isCancelled else { return }
             focused = true
         }

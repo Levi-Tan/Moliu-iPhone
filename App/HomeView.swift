@@ -4,6 +4,7 @@ struct HomeView: View {
     @EnvironmentObject private var store: MemoStore
     @EnvironmentObject private var route: CaptureRoute
     @EnvironmentObject private var ai: AIWorkspace
+    @Environment(\.scenePhase) private var scenePhase
     private enum SpaceScope: Equatable {
         case all
         case personal
@@ -133,6 +134,11 @@ struct HomeView: View {
                 }
             }
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await store.refresh() }
+            }
+        }
         .task {
             await store.refresh()
             #if DEBUG
@@ -183,22 +189,39 @@ struct HomeView: View {
         }
     }
 
-    /// GPU-composited floating composer card: avoids per-frame UITextView height relayout.
+    /// Clean bottom-anchored box expansion before the keyboard rises; no scale distortion.
     private var morphingComposer: some View {
-        ComposerView(initial: route.prefill, captureID: route.captureID, defaultSpace: spaceScope.spaceName, embedded: true,
-                     closeRequested: motion.closing, onClose: requestClose)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity)
-            .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-            )
-            .shadow(color: Color.black.opacity(motion.presented ? 0.16 : 0.02), radius: motion.presented ? 20 : 4, y: motion.presented ? 8 : 2)
-            .scaleEffect(x: motion.presented ? 1 : 0.96, y: motion.presented ? 1 : 0.86, anchor: .bottom)
-            .offset(y: motion.presented ? 0 : 22)
-            .opacity(motion.presented ? 1 : 0)
+        ZStack(alignment: .top) {
+            ComposerView(initial: route.prefill, captureID: route.captureID, defaultSpace: spaceScope.spaceName, embedded: true,
+                         closeRequested: motion.closing, onClose: requestClose)
+                .fixedSize(horizontal: false, vertical: true)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { if proxy.size.height > 120 { composerHeight = proxy.size.height } }
+                            .onChange(of: proxy.size.height) { _, h in
+                                if h > 120 && motion.presented {
+                                    withAnimation(.easeOut(duration: 0.18)) { composerHeight = h }
+                                }
+                            }
+                    }
+                }
+                .opacity(motion.presented ? 1 : 0)
+
+            captureBarLabel
+                .frame(height: collapsedBarHeight)
+                .opacity(motion.presented ? 0 : 1)
+                .allowsHitTesting(false)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: motion.presented ? max(composerHeight, 232) : collapsedBarHeight, alignment: .top)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(motion.presented ? Color.primary.opacity(0.08) : Theme.green.opacity(0.14), lineWidth: 0.75)
+        )
+        .shadow(color: Color.black.opacity(motion.presented ? 0.16 : 0.05), radius: motion.presented ? 20 : 8, y: motion.presented ? 8 : 2)
     }
 
     private var page: some View {

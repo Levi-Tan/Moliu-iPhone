@@ -187,7 +187,6 @@ struct SettingsView: View {
                         }
                     }.padding(.vertical, 8)
                     NavigationLink { ProfileView() } label: { Label("个人资料与密码", systemImage: "person.circle") }
-                    NavigationLink { PreferencesView() } label: { Label("偏好设置", systemImage: "slider.horizontal.3") }
                     NavigationLink { AccessTokensView() } label: { Label("访问令牌", systemImage: "key.horizontal") }
                     NavigationLink { WebhooksView() } label: { Label("Webhook", systemImage: "link") }
                 }
@@ -196,6 +195,17 @@ struct SettingsView: View {
                     NavigationLink { ArchiveView() } label: { Label("归档记录", systemImage: "archivebox") }
                 }
                 Section("同步与数据") {
+                    Picker("默认可见性", selection: Binding(
+                        get: { store.defaultVisibility },
+                        set: { next in
+                            store.defaultVisibility = next
+                            Task { _ = try? await store.saveGeneralSetting(memoVisibility: next, locale: nil, theme: nil) }
+                        }
+                    )) {
+                        Text("仅自己可见").tag("PRIVATE")
+                        Text("登录用户可见").tag("PROTECTED")
+                        Text("公开").tag("PUBLIC")
+                    }.disabled(store.demo)
                     LabeledContent("登录方式", value: store.account?.passwordSession == true ? "账号密码" : "访问令牌")
                     LabeledContent("已加载记录", value: "\(store.memos.count) 条")
                     LabeledContent("本机待同步", value: "\(store.pending.count) 条")
