@@ -6,24 +6,22 @@ struct TagsView: View {
     var select: (String) -> Void
     @State private var search = ""
     var body: some View {
-        NavigationStack {
-            List {
-                Section("\(store.tags.count) 个标签") {
-                    ForEach(store.tags.filter { search.isEmpty || $0.0.localizedCaseInsensitiveContains(search) }, id: \.0) { tag in
-                        Button { select(tag.0) } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "number").foregroundStyle(Theme.green)
-                                Text(tag.0).foregroundStyle(.primary)
-                                Spacer()
-                                Text("\(tag.1)").font(.caption).foregroundStyle(.tertiary)
-                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
-                            }.padding(.vertical, 7)
-                        }
+        List {
+            Section("\(store.tags.count) 个标签") {
+                ForEach(store.tags.filter { search.isEmpty || $0.0.localizedCaseInsensitiveContains(search) }, id: \.0) { tag in
+                    Button { select(tag.0) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "number").foregroundStyle(Theme.green)
+                            Text(tag.0).foregroundStyle(.primary)
+                            Spacer()
+                            Text("\(tag.1)").font(.caption).foregroundStyle(.tertiary)
+                            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                        }.padding(.vertical, 7)
                     }
-                    if store.tags.isEmpty { Text("暂无标签").foregroundStyle(.secondary) }
                 }
-            }.navigationTitle("标签").navigationBarTitleDisplayMode(.inline).searchable(text: $search, prompt: "查找标签")
-        }
+                if store.tags.isEmpty { Text("暂无标签").foregroundStyle(.secondary) }
+            }
+        }.searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "查找标签")
     }
 }
 
@@ -32,36 +30,34 @@ struct ReviewView: View {
     @State private var selection: Memo?
     @State private var selectedTag = ""
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    scopePicker
-                    if let memo = selection {
-                        HStack {
-                            Image(systemName: "sparkles").foregroundStyle(Theme.green)
-                            Text("\(max(0, Calendar.current.dateComponents([.day], from: memo.date, to: Date()).day ?? 0)) 天前的想法").font(.caption).foregroundStyle(.secondary)
-                            Spacer()
-                        }.padding(.horizontal, 6)
-                        MemoCard(memo: memo)
-                    } else {
-                        ContentUnavailableView("没有可回顾的记录", systemImage: "clock")
-                    }
-                    Button { choose() } label: {
-                        Label("再遇见一条", systemImage: "shuffle").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).padding(16)
-                    }.buttonStyle(.plain).foregroundStyle(Theme.green).background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 16)).disabled(scopedMemos.isEmpty)
-                    if !anniversaryMemos.isEmpty {
-                        Text("那年今日").font(.headline).padding(.top, 10)
-                        ForEach(anniversaryMemos) { memo in MemoCard(memo: memo) }
-                    }
-                }.padding(20)
-            }.background(Theme.background).navigationTitle("回顾").navigationBarTitleDisplayMode(.inline)
-                .onAppear { if selection == nil { choose() } }
-                .onChange(of: selectedTag) { _, _ in choose() }
-                .onChange(of: store.memos) { _, _ in
-                    if let id = selection?.id { selection = scopedMemos.first { $0.id == id } }
-                    if selection == nil { choose() }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                scopePicker
+                if let memo = selection {
+                    HStack {
+                        Image(systemName: "sparkles").foregroundStyle(Theme.green)
+                        Text("\(max(0, Calendar.current.dateComponents([.day], from: memo.date, to: Date()).day ?? 0)) 天前的想法").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                    }.padding(.horizontal, 6)
+                    MemoCard(memo: memo)
+                } else {
+                    ContentUnavailableView("没有可回顾的记录", systemImage: "clock")
                 }
-        }
+                Button { choose() } label: {
+                    Label("再遇见一条", systemImage: "shuffle").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).padding(16)
+                }.buttonStyle(.plain).foregroundStyle(Theme.green).background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 16)).disabled(scopedMemos.isEmpty)
+                if !anniversaryMemos.isEmpty {
+                    Text("那年今日").font(.headline).padding(.top, 10)
+                    ForEach(anniversaryMemos) { memo in MemoCard(memo: memo) }
+                }
+            }.padding(.horizontal, Theme.pageInset).padding(.vertical, 12)
+        }.background(Theme.background)
+            .onAppear { if selection == nil { choose() } }
+            .onChange(of: selectedTag) { _, _ in choose() }
+            .onChange(of: store.memos) { _, _ in
+                if let id = selection?.id { selection = scopedMemos.first { $0.id == id } }
+                if selection == nil { choose() }
+            }
     }
     private var scopePicker: some View {
         VStack(alignment: .leading, spacing: 8) {

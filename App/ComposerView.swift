@@ -35,14 +35,14 @@ struct ComposerView: View {
         Group {
             if embedded {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("写一条").font(.subheadline.weight(.medium))
-                        Spacer()
-                        Button(action: closeEditor) { Image(systemName: "chevron.down").font(.system(size: 14, weight: .medium)).frame(width: 36, height: 32) }
-                            .foregroundStyle(.secondary).disabled(busy).accessibilityLabel("收起并保留草稿")
-                    }.padding(.leading, 26).padding(.trailing, 16).padding(.top, 10)
+                    Capsule()
+                        .fill(Color.secondary.opacity(0.32))
+                        .frame(width: 36, height: 4)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 10)
+                        .padding(.bottom, 4)
                     content
-                }.padding(.bottom, 6)
+                }
             } else {
                 NavigationStack {
                     content.background(Theme.card)
@@ -102,10 +102,10 @@ struct ComposerView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-            editor.frame(height: embedded ? 126 : nil)
+            if !embedded { header }
+            editor.frame(height: embedded ? 132 : nil)
             if let saveError {
-                Text(saveError).font(.caption).foregroundStyle(.red).padding(.horizontal, 26).padding(.vertical, 8)
+                Text(saveError).font(.caption).foregroundStyle(.red).padding(.horizontal, embedded ? 18 : 26).padding(.vertical, 6)
             }
             if embedded {
                 if !photos.isEmpty || tags || suggestionRequested || suggesting {
@@ -155,12 +155,12 @@ struct ComposerView: View {
     private var editor: some View {
         ZStack(alignment: .topLeading) {
             if text.isEmpty {
-                Text("让想法在这里停一会儿…")
-                    .font(.system(size: 17)).foregroundStyle(.tertiary).lineSpacing(7)
-                    .padding(.horizontal, 30).padding(.top, 13).allowsHitTesting(false)
+                Text("现在的想法是…")
+                    .font(.system(size: 17)).foregroundStyle(.tertiary).lineSpacing(6)
+                    .padding(.horizontal, embedded ? 20 : 30).padding(.top, 12).allowsHitTesting(false)
             }
-            TextEditor(text: $text).font(.system(size: 17)).lineSpacing(7)
-                .scrollContentBackground(.hidden).padding(.horizontal, 25).padding(.top, 5)
+            TextEditor(text: $text).font(.system(size: 17)).lineSpacing(6)
+                .scrollContentBackground(.hidden).padding(.horizontal, embedded ? 15 : 25).padding(.top, 4)
                 .focused($focused).disabled(busy).accessibilityIdentifier("memoEditor")
         }
     }
@@ -221,33 +221,56 @@ struct ComposerView: View {
         }.padding(.horizontal, 24).padding(.bottom, 14)
     }
 
+    private var visibilitySymbol: String {
+        switch visibility {
+        case "PUBLIC": return "globe"
+        case "PROTECTED", "SPACE": return "person.2"
+        default: return "lock"
+        }
+    }
+
     private var formattingBar: some View {
         HStack(spacing: 18) {
+            Button { tags.toggle() } label: { Image(systemName: "number") }.disabled(busy).accessibilityLabel("选择标签")
             if memo == nil && !store.demo {
                 PhotosPicker(selection: $photoSelection, maxSelectionCount: max(1, 6 - photos.count), matching: .images) {
                     if loadingPhotos { ProgressView() } else { Image(systemName: "photo") }
                 }.disabled(loadingPhotos || photos.count >= 6 || busy).accessibilityLabel("添加照片")
             }
-            Button { tags.toggle() } label: { Image(systemName: "number") }.disabled(busy).accessibilityLabel("选择标签")
-            PasteButton(payloadType: String.self) { values in insert(values.joined(separator: "\n")) }
-                .labelStyle(.iconOnly).disabled(busy).accessibilityLabel("粘贴收集文字")
+            if embedded {
+                Menu {
+                    Picker("可见性", selection: Binding(get: { visibility }, set: { visibility = $0; visibilityChosen = true })) {
+                        Label("仅自己可见", systemImage: "lock").tag("PRIVATE")
+                        Label("登录用户可见", systemImage: "person.2").tag("PROTECTED")
+                        Label("公开", systemImage: "globe").tag("PUBLIC")
+                        if !["PRIVATE", "PROTECTED", "PUBLIC"].contains(visibility) {
+                            Text(visibility == "SPACE" ? "保留空间可见性" : "保留原可见性").tag(visibility)
+                        }
+                    }
+                } label: {
+                    Image(systemName: visibilitySymbol).frame(width: 24, height: 28)
+                }.disabled(busy).accessibilityLabel("设置可见性")
+            }
             Menu {
                 Button("插入待办", systemImage: "checklist") { insert("\n- [ ] ") }
                 Button("插入引用", systemImage: "text.quote") { insert("\n> ") }
                 Button("AI 建议标签", systemImage: "sparkles", action: requestSuggestions)
                     .disabled(suggesting || store.demo || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            } label: { Image(systemName: "ellipsis").frame(width: 25, height: 30) }.disabled(busy).accessibilityLabel("更多编辑工具")
+            } label: { Image(systemName: "ellipsis").frame(width: 25, height: 28) }.disabled(busy).accessibilityLabel("更多编辑工具")
             Spacer(minLength: 4)
             if embedded {
                 Button(action: save) {
-                    HStack(spacing: 6) {
+                    Group {
                         if busy { ProgressView().tint(.white) }
-                        else { Text("发布"); Image(systemName: "arrow.up").font(.caption.weight(.semibold)) }
-                    }.font(.subheadline.weight(.medium)).foregroundStyle(.white).padding(.horizontal, 5).padding(.vertical, 3)
-                }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(cannotSave)
+                        else { Image(systemName: "paperplane.fill").font(.system(size: 14, weight: .semibold)) }
+                    }
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 34)
+                    .background(cannotSave ? Color.secondary.opacity(0.28) : Theme.green, in: Capsule())
+                }.buttonStyle(.plain).disabled(cannotSave).accessibilityLabel("发布")
             }
         }.font(.system(size: 18)).foregroundStyle(.secondary)
-            .padding(.horizontal, 26).padding(.top, 9).padding(.bottom, 13)
+            .padding(.horizontal, embedded ? 18 : 26).padding(.top, 8).padding(.bottom, 12)
     }
     private func focusEditor() {
         focusTask?.cancel()

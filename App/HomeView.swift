@@ -6,44 +6,52 @@ struct HomeView: View {
     @EnvironmentObject private var ai: AIWorkspace
     @State private var tab = 0
     @State private var search = ""
-    @State private var searching = false
+    @State private var searchVisible = false
     @FocusState private var searchFocused: Bool
     @State private var selectedTag: String?
     @State private var selectedDate: Date?
     @State private var settings = false
     @State private var statsExpanded = false
     @StateObject private var motion = ComposerMotion()
-    @State private var composerHeight: CGFloat = 276
+    @State private var dragOffset: CGFloat = 0
+
     var body: some View {
         GeometryReader { geometry in
-            let lift = motion.presented ? composerHeight + motion.keyboardHeight : 0
-            PushSurface(content: VStack(spacing: 0) {
+            ZStack(alignment: .bottom) {
                 page
-                    .padding(.bottom, motion.mounted ? 0 : motion.keyboardHeight)
-                    .frame(width: geometry.size.width, height: geometry.size.height)
                     .allowsHitTesting(!motion.mounted)
                     .accessibilityHidden(motion.mounted)
+
                 if motion.mounted {
-                    ComposerView(initial: route.prefill, captureID: route.captureID, embedded: true,
-                                 closeRequested: motion.closing, onClose: requestClose)
-                        .frame(width: geometry.size.width)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .background(Theme.card)
-                        .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5) }
-                        .background {
-                            GeometryReader { editor in
-                                Color.clear.preference(key: ComposerHeightKey.self, value: editor.size.height)
-                            }
-                        }
+                    Color.black.opacity(motion.presented ? 0.42 : 0)
+                        .ignoresSafeArea()
+                        .onTapGesture(perform: requestClose)
+
+                    floatingComposer
+                        .padding(.horizontal, Theme.pageInset)
+                        .padding(.bottom, motion.presented ? max(10, motion.keyboardHeight + 10) : 12)
+                        .offset(y: max(0, dragOffset))
+                        .gesture(
+                            DragGesture(minimumDistance: 12)
+                                .onChanged { value in
+                                    if value.translation.height > 0 {
+                                        dragOffset = value.translation.height
+                                    }
+                                }
+                                .onEnded { value in
+                                    if value.translation.height > 56 || value.predictedEndTranslation.height > 120 {
+                                        dragOffset = 0
+                                        requestClose()
+                                    } else {
+                                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                            dragOffset = 0
+                                        }
+                                    }
+                                }
+                        )
                 }
-                Spacer(minLength: 0)
-            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .onPreferenceChange(ComposerHeightKey.self) { height in
-                    if height > 0 { composerHeight = height }
-                }
-                .environmentObject(store).environmentObject(route).environmentObject(ai).tint(Theme.green),
-                extraHeight: composerHeight, lift: lift, duration: motion.duration, curve: motion.curve)
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
                 motion.keyboardHidden()
             }
@@ -53,11 +61,20 @@ struct HomeView: View {
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .background(Theme.background)
+        .tint(Theme.green)
         .onChange(of: route.compose) { _, open in
             if open { openEditor() } else { requestClose() }
         }
         .onAppear { if route.compose { openEditor() } }
-        .onChange(of: motion.mounted) { _, mounted in if !mounted { route.prefill = "" } }
+        .onChange(of: motion.mounted) { _, mounted in
+            if !mounted {
+                route.prefill = ""
+                dragOffset = 0
+            }
+        }
+        .onChange(of: statsExpanded) { _, expanded in
+            if expanded && tab != 0 { tab = 0 }
+        }
         .sheet(isPresented: $settings) { SettingsView() }
         .task {
             await store.refresh()
@@ -66,90 +83,168 @@ struct HomeView: View {
             #endif
         }
     }
+
     private func openEditor() {
-        tab = 0; settings = false; searching = false; searchFocused = false
+        tab = 0; settings = false; searchFocused = false
         motion.open()
     }
+
     private func requestClose() {
         motion.close()
         route.compose = false
     }
-    private var page: some View {
-        TabView(selection: $tab) {
-            NavigationStack {
-                VStack(spacing: 0) {
-                    if searching { searchBar }
-                    ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        if !store.pending.isEmpty { pendingSection }
-                        if selectedTag != nil || selectedDate != nil {
-                            HStack {
-                                if let selectedTag { Text("# " + selectedTag).font(.subheadline) }
-                                Spacer()
-                                Text("\(filtered.count) 条").font(.caption).foregroundStyle(.secondary)
-                                Button { selectedTag = nil; selectedDate = nil } label: { Image(systemName: "xmark").frame(width: 32, height: 32) }
-                                    .accessibilityLabel("清除筛选")
-                            }.foregroundStyle(Theme.green).padding(.horizontal, 4)
-                        }
-                        if statsExpanded { activityPanel }
-                        if let selectedDate {
-                            Label(selectedDate.formatted(date: .complete, time: .omitted), systemImage: "calendar").font(.caption).foregroundStyle(Theme.green).padding(.horizontal, 4)
-                        }
-                        if store.loading && store.memos.isEmpty { ProgressView("正在读取记录…").frame(maxWidth: .infinity).padding(40) }
-                        else if filtered.isEmpty {
-                            ContentUnavailableView(hasFilter ? "没有匹配的记录" : "还没有记录", systemImage: hasFilter ? "magnifyingglass" : "square.and.pencil")
-                        }
-                        ForEach(filtered) { memo in MemoCard(memo: memo, onTag: { selectedTag = $0; selectedDate = nil }) }
-                    }.padding(.horizontal, Theme.pageInset).padding(.top, 12).padding(.bottom, 16)
-                }
-                .scrollDismissesKeyboard(.never)
-                .background(Theme.background).refreshable { await store.refresh() }
-                }
-                .navigationTitle("墨流").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { settings = true } label: {
-                            AvatarView(user: store.account?.user, size: 32)
-                        }.buttonStyle(.plain).accessibilityLabel("账户与设置")
-                    }
-                    ToolbarItem(placement: .principal) {
-                        Menu {
-                            Button("全部记录 · \(store.memos.count)") { selectedTag = nil; selectedDate = nil; statsExpanded = false }
-                            Toggle("记录活动", isOn: $statsExpanded)
-                        } label: {
-                            HStack(spacing: 5) { Text("墨流").font(.headline); Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium)) }
-                                .foregroundStyle(.primary)
-                        }.accessibilityLabel("记录视图")
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) { searching.toggle() }
-                            searchFocused = searching
-                            if !searching { search = "" }
-                        } label: { Image(systemName: searching ? "xmark" : "magnifyingglass") }
-                            .accessibilityLabel(searching ? "关闭搜索" : "搜索记录")
-                    }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    captureBar
-                }
-            }.tabItem { Label("记录", systemImage: "rectangle.stack") }.tag(0)
-            TagsView { tag in selectedTag = tag; selectedDate = nil; tab = 0 }
-                .tabItem { Label("标签", systemImage: "number") }.tag(1)
-            ReviewView().tabItem { Label("回顾", systemImage: "clock.arrow.circlepath") }.tag(2)
+
+    private var sectionTitle: String {
+        switch tab {
+        case 1: return "标签"
+        case 2: return "回顾"
+        default: return "墨流"
         }
     }
-    private var searchBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("搜索记录与标签", text: $search).focused($searchFocused)
-                .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
-            if !search.isEmpty {
-                Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("清空搜索")
-            }
-        }.font(.subheadline).padding(12).background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
-            .padding(.horizontal, Theme.pageInset).padding(.bottom, 6)
+
+    private var floatingComposer: some View {
+        ComposerView(initial: route.prefill, captureID: route.captureID, embedded: true,
+                     closeRequested: motion.closing, onClose: requestClose)
+            .frame(maxWidth: .infinity)
+            .frame(maxHeight: motion.presented ? nil : 56, alignment: .top)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+            )
+            .shadow(color: Color.black.opacity(motion.presented ? 0.18 : 0.04), radius: motion.presented ? 22 : 4, y: motion.presented ? 8 : 2)
+            .opacity(motion.presented ? 1 : 0.01)
     }
+
+    private var page: some View {
+        NavigationStack {
+            Group {
+                switch tab {
+                case 1:
+                    TagsView { tag in selectedTag = tag; selectedDate = nil; tab = 0 }
+                case 2:
+                    ReviewView()
+                default:
+                    memosTimeline
+                }
+            }
+            .navigationTitle(sectionTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { settings = true } label: {
+                        AvatarView(user: store.account?.user, size: 32)
+                    }.buttonStyle(.plain).accessibilityLabel("账户与设置")
+                }
+                ToolbarItem(placement: .principal) {
+                    Menu {
+                        Button {
+                            tab = 0; selectedTag = nil; selectedDate = nil; statsExpanded = false
+                        } label: {
+                            Label("全部记录 · \(store.memos.count)", systemImage: tab == 0 && selectedTag == nil && selectedDate == nil ? "checkmark" : "rectangle.stack")
+                        }
+                        Button { tab = 1 } label: {
+                            Label("标签 · \(store.tags.count)", systemImage: tab == 1 ? "checkmark" : "number")
+                        }
+                        Button { tab = 2 } label: {
+                            Label("回顾", systemImage: tab == 2 ? "checkmark" : "clock.arrow.circlepath")
+                        }
+                        Divider()
+                        Toggle("记录活动", isOn: $statsExpanded)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(sectionTitle).font(.headline)
+                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
+                        }
+                        .foregroundStyle(.primary)
+                    }.accessibilityLabel("切换视图")
+                }
+            }
+        }
+    }
+
+    private var memosTimeline: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                if searchVisible {
+                    pullSearchBar
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                if !store.pending.isEmpty { pendingSection }
+                if selectedTag != nil || selectedDate != nil {
+                    HStack {
+                        if let selectedTag { Text("# " + selectedTag).font(.subheadline) }
+                        Spacer()
+                        Text("\(filtered.count) 条").font(.caption).foregroundStyle(.secondary)
+                        Button { selectedTag = nil; selectedDate = nil } label: { Image(systemName: "xmark").frame(width: 32, height: 32) }
+                            .accessibilityLabel("清除筛选")
+                    }.foregroundStyle(Theme.green).padding(.horizontal, 4)
+                }
+                if statsExpanded { activityPanel }
+                if let selectedDate {
+                    Label(selectedDate.formatted(date: .complete, time: .omitted), systemImage: "calendar").font(.caption).foregroundStyle(Theme.green).padding(.horizontal, 4)
+                }
+                if store.loading && store.memos.isEmpty { ProgressView("正在读取记录…").frame(maxWidth: .infinity).padding(40) }
+                else if filtered.isEmpty {
+                    ContentUnavailableView(hasFilter ? "没有匹配的记录" : "还没有记录", systemImage: hasFilter ? "magnifyingglass" : "square.and.pencil")
+                }
+                ForEach(filtered) { memo in MemoCard(memo: memo, onTag: { selectedTag = $0; selectedDate = nil }) }
+            }.padding(.horizontal, Theme.pageInset).padding(.top, 12).padding(.bottom, 16)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: TimelineOffsetKey.self, value: proxy.frame(in: .named("timelineScroll")).minY)
+                    }
+                }
+        }
+        .coordinateSpace(name: "timelineScroll")
+        .onPreferenceChange(TimelineOffsetKey.self) { minY in
+            if minY > 26 && !searchVisible {
+                withAnimation(.easeOut(duration: 0.2)) { searchVisible = true }
+            } else if minY < -28 && searchVisible && search.isEmpty && !searchFocused {
+                withAnimation(.easeOut(duration: 0.2)) { searchVisible = false }
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Theme.background)
+        .refreshable { await store.refresh() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            captureBar
+                .opacity(motion.mounted ? 0 : 1)
+                .allowsHitTesting(!motion.mounted)
+        }
+    }
+
+    private var pullSearchBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索记录与标签", text: $search)
+                    .focused($searchFocused)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                if !search.isEmpty {
+                    Button { search = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }.accessibilityLabel("清空搜索")
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            if searchFocused || !search.isEmpty {
+                Button("取消") {
+                    search = ""
+                    searchFocused = false
+                    withAnimation(.easeOut(duration: 0.2)) { searchVisible = false }
+                }
+                .font(.subheadline)
+                .foregroundStyle(Theme.green)
+            }
+        }
+    }
+
     private var hasFilter: Bool { !search.isEmpty || selectedTag != nil || selectedDate != nil }
     private var filtered: [Memo] {
         store.memos.filter { memo in
@@ -161,6 +256,7 @@ struct HomeView: View {
             return $0.date > $1.date
         }
     }
+
     private var activityPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
             HeatmapView(memos: store.memos, select: { selectedDate = $0 })
@@ -171,20 +267,29 @@ struct HomeView: View {
             }.font(.caption).foregroundStyle(.secondary)
         }.padding(16).background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
     }
+
     private var captureBar: some View {
         Button { route.compose = true } label: {
             HStack(spacing: 12) {
-                Image(systemName: "pencil.line").font(.system(size: 17)).foregroundStyle(Theme.green)
+                Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.green)
                 Text(store.draft.isEmpty && store.draftPhotos.isEmpty ? "此刻，想记点什么？" : "继续上次的草稿")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
-                Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.green)
-            }.padding(.horizontal, 19).padding(.vertical, 17)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 19))
-                .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(Theme.green.opacity(0.12), lineWidth: 0.75))
-                .padding(.horizontal, Theme.pageInset).padding(.top, 8).padding(.bottom, 12)
-        }.buttonStyle(.plain).background(Theme.background)
+            }
+            .padding(.horizontal, 18).padding(.vertical, 16)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.green.opacity(0.14), lineWidth: 0.75))
+            .shadow(color: Color.black.opacity(0.05), radius: 8, y: 2)
+            .padding(.horizontal, Theme.pageInset).padding(.top, 10).padding(.bottom, 12)
+        }
+        .buttonStyle(.plain)
+        .background(
+            LinearGradient(colors: [Theme.background.opacity(0), Theme.background.opacity(0.94), Theme.background],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .bottom)
+        )
     }
+
     private var pendingSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -198,6 +303,11 @@ struct HomeView: View {
             }
         }.padding(18).background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
     }
+}
+
+private struct TimelineOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 struct HeatmapView: View {
