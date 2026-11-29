@@ -188,7 +188,6 @@ struct SettingsView: View {
                     }.padding(.vertical, 8)
                     NavigationLink { ProfileView() } label: { Label("个人资料与密码", systemImage: "person.circle") }
                     NavigationLink { AccessTokensView() } label: { Label("访问令牌", systemImage: "key.horizontal") }
-                    NavigationLink { WebhooksView() } label: { Label("Webhook", systemImage: "link") }
                 }
                 Section {
                     NavigationLink { AIWorkspaceView() } label: { Label("AI 回顾与通知", systemImage: "sparkles") }
@@ -232,6 +231,20 @@ struct SettingsView: View {
                             .foregroundStyle(Theme.green)
                     }
                     .buttonStyle(.plain)
+                    Button {
+                        Task { await store.clearCache() }
+                    } label: {
+                        HStack {
+                            Label("清除附件缓存", systemImage: "trash")
+                                .foregroundStyle(store.cacheSizeBytes > 0 ? Theme.green : Color.secondary)
+                            Spacer()
+                            Text(ByteCountFormatter.string(fromByteCount: store.cacheSizeBytes, countStyle: .file))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.cacheSizeBytes == 0)
                 }
                 Section {
                     NavigationLink { AboutView() } label: { Label("关于墨流", systemImage: "info.circle") }
@@ -248,6 +261,7 @@ struct SettingsView: View {
                     if case .failure(let error) = result { store.error = error.localizedDescription }
                 }
         }.tint(Theme.green)
+            .task { await store.refreshCacheSize() }
     }
     private var exportText: String {
         let saved = store.memos.map { "## \($0.date.formatted(date: .complete, time: .shortened))\n\n\($0.content)" }

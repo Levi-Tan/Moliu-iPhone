@@ -322,98 +322,95 @@ struct HomeView: View {
     }
 
     private var memosTimeline: some View {
-        VStack(spacing: 0) {
-            if searchVisible {
-                pullSearchBar
-                    .padding(.horizontal, Theme.pageInset)
-                    .padding(.top, 6)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    if !store.pending.isEmpty { pendingSection }
-                    if selectedTag != nil || selectedDate != nil || spaceScope != .all || !search.isEmpty {
-                        HStack(spacing: 8) {
-                            if spaceScope == .personal {
-                                Label("个人", systemImage: "person").font(.caption.weight(.medium))
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Theme.green.opacity(0.10), in: Capsule())
-                            } else if let spaceTitle = store.spaceTitle(for: spaceScope.spaceName) {
-                                Label(spaceTitle, systemImage: "square.stack.3d.up").font(.caption.weight(.medium))
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Theme.green.opacity(0.10), in: Capsule())
-                            }
-                            if let selectedTag {
-                                Text("# " + selectedTag).font(.caption.weight(.medium))
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Theme.green.opacity(0.10), in: Capsule())
-                            }
-                            if !search.isEmpty {
-                                Text("搜索「\(search)」").font(.caption.weight(.medium))
-                            }
-                            Spacer()
-                            Text("\(filtered.count) 条").font(.caption).foregroundStyle(.secondary)
-                            if selectedTag != nil || selectedDate != nil || spaceScope != .all {
-                                Button {
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
-                                        selectedTag = nil; selectedDate = nil; spaceScope = .all
-                                    }
-                                } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 16)) }
-                                    .accessibilityLabel("清除筛选")
-                            }
-                        }.foregroundStyle(Theme.green).padding(.horizontal, 2)
-                    }
-                    if statsExpanded { activityPanel }
-                    if let selectedDate {
-                        Label(selectedDate.formatted(date: .complete, time: .omitted), systemImage: "calendar").font(.caption).foregroundStyle(Theme.green).padding(.horizontal, 4)
-                    }
-                    if store.loading && store.memos.isEmpty { ProgressView("正在读取记录…").frame(maxWidth: .infinity).padding(40) }
-                    else if filtered.isEmpty {
-                        VStack(spacing: 14) {
-                            ContentUnavailableView(
-                                hasFilter ? (spaceScope.spaceName != nil && search.isEmpty && selectedTag == nil ? "这个空间还没有记录" : "没有匹配的记录") : "还没有记录",
-                                systemImage: hasFilter ? (spaceScope.spaceName != nil && search.isEmpty && selectedTag == nil ? "square.stack.3d.up" : "magnifyingglass") : "square.and.pencil"
-                            )
-                            if let spaceTitle = store.spaceTitle(for: spaceScope.spaceName), search.isEmpty, selectedTag == nil {
-                                Button { route.compose = true } label: {
-                                    Label("在「\(spaceTitle)」中写第一条", systemImage: "plus")
-                                        .font(.subheadline.weight(.medium))
-                                        .padding(.horizontal, 16).padding(.vertical, 10)
-                                        .foregroundStyle(.white)
-                                        .background(Theme.green, in: Capsule())
-                                }.buttonStyle(.plain)
-                            }
-                        }.padding(.top, 20)
-                    }
-                    ForEach(filtered) { memo in
-                        MemoCard(memo: memo,
-                                 onTag: { selectedTag = $0; selectedDate = nil },
-                                 onSpace: { space in
-                                     UISelectionFeedbackGenerator().selectionChanged()
-                                     withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
-                                         spaceScope = .space(space); selectedTag = nil; selectedDate = nil
-                                     }
-                                 },
-                                 onToast: showToast)
-                    }
-                }.padding(.horizontal, Theme.pageInset).padding(.top, 10).padding(.bottom, 16)
-                    .background {
-                        GeometryReader { proxy in
-                            Color.clear.preference(key: TimelineOffsetKey.self, value: proxy.frame(in: .named("timelineScroll")).minY)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                if searchVisible {
+                    pullSearchBar
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                if !store.pending.isEmpty { pendingSection }
+                if selectedTag != nil || selectedDate != nil || spaceScope != .all || !search.isEmpty {
+                    HStack(spacing: 8) {
+                        if spaceScope == .personal {
+                            Label("个人", systemImage: "person").font(.caption.weight(.medium))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Theme.green.opacity(0.10), in: Capsule())
+                        } else if let spaceTitle = store.spaceTitle(for: spaceScope.spaceName) {
+                            Label(spaceTitle, systemImage: "square.stack.3d.up").font(.caption.weight(.medium))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Theme.green.opacity(0.10), in: Capsule())
                         }
+                        if let selectedTag {
+                            Text("# " + selectedTag).font(.caption.weight(.medium))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Theme.green.opacity(0.10), in: Capsule())
+                        }
+                        if !search.isEmpty {
+                            Text("搜索「\(search)」").font(.caption.weight(.medium))
+                        }
+                        Spacer()
+                        Text("\(filtered.count) 条").font(.caption).foregroundStyle(.secondary)
+                        if selectedTag != nil || selectedDate != nil || spaceScope != .all {
+                            Button {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
+                                    selectedTag = nil; selectedDate = nil; spaceScope = .all
+                                }
+                            } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 16)) }
+                                .accessibilityLabel("清除筛选")
+                        }
+                    }.foregroundStyle(Theme.green).padding(.horizontal, 2)
+                }
+                if statsExpanded { activityPanel }
+                if let selectedDate {
+                    Label(selectedDate.formatted(date: .complete, time: .omitted), systemImage: "calendar").font(.caption).foregroundStyle(Theme.green).padding(.horizontal, 4)
+                }
+                if store.loading && store.memos.isEmpty { ProgressView("正在读取记录…").frame(maxWidth: .infinity).padding(40) }
+                else if filtered.isEmpty {
+                    VStack(spacing: 14) {
+                        ContentUnavailableView(
+                            hasFilter ? (spaceScope.spaceName != nil && search.isEmpty && selectedTag == nil ? "这个空间还没有记录" : "没有匹配的记录") : "还没有记录",
+                            systemImage: hasFilter ? (spaceScope.spaceName != nil && search.isEmpty && selectedTag == nil ? "square.stack.3d.up" : "magnifyingglass") : "square.and.pencil"
+                        )
+                        if let spaceTitle = store.spaceTitle(for: spaceScope.spaceName), search.isEmpty, selectedTag == nil {
+                            Button { route.compose = true } label: {
+                                Label("在「\(spaceTitle)」中写第一条", systemImage: "plus")
+                                    .font(.subheadline.weight(.medium))
+                                    .padding(.horizontal, 16).padding(.vertical, 10)
+                                    .foregroundStyle(.white)
+                                    .background(Theme.green, in: Capsule())
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(.top, 20)
+                }
+                ForEach(filtered) { memo in
+                    MemoCard(memo: memo,
+                             onTag: { selectedTag = $0; selectedDate = nil },
+                             onSpace: { space in
+                                 UISelectionFeedbackGenerator().selectionChanged()
+                                 withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+                                     spaceScope = .space(space); selectedTag = nil; selectedDate = nil
+                                 }
+                             },
+                             onToast: showToast)
+                }
+            }.padding(.horizontal, Theme.pageInset).padding(.top, 10).padding(.bottom, 16)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: TimelineOffsetKey.self, value: proxy.frame(in: .named("timelineScroll")).minY)
                     }
-            }
-            .modifier(PullSearchScrollModifier(searchVisible: $searchVisible, search: $search, searchFocused: searchFocused))
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable { await store.refresh() }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                captureBar
-                    .opacity(motion.mounted ? 0 : 1)
-                    .allowsHitTesting(!motion.mounted)
-            }
+                }
         }
+        .modifier(PullSearchScrollModifier(searchVisible: $searchVisible, search: $search, searchFocused: searchFocused, isRefreshing: store.loading))
+        .scrollDismissesKeyboard(.interactively)
         .background(Theme.background)
+        .refreshable {
+            await store.refresh()
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            captureBar
+                .opacity(motion.mounted ? 0 : 1)
+                .allowsHitTesting(!motion.mounted)
+        }
     }
 
     private var pullSearchBar: some View {
@@ -526,15 +523,16 @@ private struct PullSearchScrollModifier: ViewModifier {
     @Binding var searchVisible: Bool
     @Binding var search: String
     var searchFocused: Bool
+    var isRefreshing: Bool
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content.onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top
             } action: { _, offset in
-                if offset < -8 && !searchVisible {
+                if offset < -12 && !searchVisible && !isRefreshing {
                     withAnimation(.easeOut(duration: 0.2)) { searchVisible = true }
-                } else if offset > 40 && searchVisible && search.isEmpty && !searchFocused {
+                } else if offset > 44 && searchVisible && search.isEmpty && !searchFocused {
                     withAnimation(.easeOut(duration: 0.2)) { searchVisible = false }
                 }
             }
@@ -542,9 +540,9 @@ private struct PullSearchScrollModifier: ViewModifier {
             content
                 .coordinateSpace(name: "timelineScroll")
                 .onPreferenceChange(TimelineOffsetKey.self) { minY in
-                    if minY > 12 && !searchVisible {
+                    if minY > 14 && !searchVisible && !isRefreshing {
                         withAnimation(.easeOut(duration: 0.2)) { searchVisible = true }
-                    } else if minY < -40 && searchVisible && search.isEmpty && !searchFocused {
+                    } else if minY < -44 && searchVisible && search.isEmpty && !searchFocused {
                         withAnimation(.easeOut(duration: 0.2)) { searchVisible = false }
                     }
                 }
