@@ -1,6 +1,6 @@
 # 墨流 · Moliu for iPhone
 
-独立设计的原生 SwiftUI Memos 客户端。iPhone / iOS 17+，零第三方 Swift 依赖，MIT 许可。
+独立设计的原生 SwiftUI Memos 客户端。iPhone / iOS 17+，零第三方 Swift 依赖。
 
 ## 功能
 
