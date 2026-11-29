@@ -106,11 +106,7 @@ struct ComposerView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             if embedded { embeddedMetaBar } else { header }
-            if embedded && !fullScreen {
-                editor.frame(height: 124)
-            } else {
-                editor.frame(minHeight: 124, maxHeight: .infinity)
-            }
+            editor.frame(maxHeight: .infinity)
             if let saveError {
                 Text(saveError).font(.caption).foregroundStyle(.red).padding(.horizontal, embedded ? 18 : 26).padding(.vertical, 6)
             }
@@ -351,11 +347,7 @@ struct ComposerView: View {
     private func focusEditor() {
         focusTask?.cancel()
         focusTask = Task { @MainActor in
-            if embedded {
-                try? await Task.sleep(for: .milliseconds(105))
-            } else {
-                await Task.yield()
-            }
+            await Task.yield()
             guard !Task.isCancelled else { return }
             focused = true
         }

@@ -26,91 +26,50 @@ struct HomeView: View {
     @State private var newSpaceTitle = ""
     @State private var settings = false
     @State private var statsExpanded = false
-    @StateObject private var motion = ComposerMotion()
-    @State private var composerHeight: CGFloat = 212
-    @State private var composerFullScreen = false
-    @State private var dragOffset: CGFloat = 0
+    @State private var overlayMounted = false
     @State private var toast: String?
     @State private var toastTask: Task<Void, Never>?
 
     private let collapsedBarHeight: CGFloat = 54
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .bottom) {
-                page
-                    .allowsHitTesting(!motion.mounted)
-                    .accessibilityHidden(motion.mounted)
+        ZStack(alignment: .bottom) {
+            page
+                .allowsHitTesting(!overlayMounted)
+                .accessibilityHidden(overlayMounted)
 
-                if motion.mounted {
-                    Color.black.opacity(motion.presented ? 0.40 : 0)
-                        .ignoresSafeArea()
-                        .onTapGesture(perform: requestClose)
-
-                    morphingComposer(containerHeight: geometry.size.height)
-                        .padding(.horizontal, composerFullScreen ? 0 : Theme.pageInset)
-                        .padding(.bottom, motion.presented ? (composerFullScreen ? motion.keyboardHeight : max(10, motion.keyboardHeight + 10)) : 12)
-                        .offset(y: dragOffset)
-                        .gesture(
-                            DragGesture(minimumDistance: 12)
-                                .onChanged { value in
-                                    if value.translation.height > 0 {
-                                        dragOffset = value.translation.height
-                                    } else if !composerFullScreen {
-                                        dragOffset = max(-42, value.translation.height * 0.35)
-                                    }
-                                }
-                                .onEnded { value in
-                                    if !composerFullScreen && (value.translation.height < -48 || value.predictedEndTranslation.height < -100) {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-                                            dragOffset = 0
-                                            composerFullScreen = true
-                                        }
-                                    } else if value.translation.height > 56 || value.predictedEndTranslation.height > 120 {
-                                        if composerFullScreen {
-                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                            withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                                                dragOffset = 0
-                                                composerFullScreen = false
-                                            }
-                                        } else {
-                                            dragOffset = 0
-                                            requestClose()
-                                        }
-                                    } else {
-                                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                            dragOffset = 0
-                                        }
-                                    }
-                                }
-                        )
+            if overlayMounted {
+                ComposerOverlay(presented: route.compose) {
+                    overlayMounted = false
+                    route.compose = false
+                    route.prefill = ""
+                } content: { fullScreen, close in
+                    ComposerView(initial: route.prefill, captureID: route.captureID, defaultSpace: spaceScope.spaceName,
+                                 embedded: true, fullScreen: fullScreen, onClose: close)
+                        .environmentObject(store)
+                        .environmentObject(route)
+                        .environmentObject(ai)
+                        .tint(Theme.green)
                 }
+                .ignoresSafeArea()
+            }
 
-                if let toast {
-                    Text(toast)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(Color.black.opacity(0.78), in: Capsule())
-                        .padding(.bottom, 86)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .allowsHitTesting(false)
-                }
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
-                motion.keyboardHidden()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { event in
-                motion.keyboardChanged(event, container: geometry.frame(in: .global))
+            if let toast {
+                Text(toast)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Color.black.opacity(0.78), in: Capsule())
+                    .padding(.bottom, 86)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .allowsHitTesting(false)
             }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .background(Theme.background)
         .tint(Theme.green)
         .onChange(of: route.compose) { _, open in
-            if open { openEditor() } else { requestClose() }
+            if open { openEditor() }
         }
         .onChange(of: route.review) { _, open in
             if open {
@@ -121,13 +80,6 @@ struct HomeView: View {
         .onAppear {
             if route.compose { openEditor() }
             if route.review { switchTab(2); route.review = false }
-        }
-        .onChange(of: motion.mounted) { _, mounted in
-            if !mounted {
-                route.prefill = ""
-                dragOffset = 0
-                composerFullScreen = false
-            }
         }
         .onChange(of: statsExpanded) { _, expanded in
             if expanded && tab != 0 { switchTab(0) }
@@ -186,12 +138,7 @@ struct HomeView: View {
         if tab != 0 { switchTab(0) }
         settings = false; searchFocused = false
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        motion.open()
-    }
-
-    private func requestClose() {
-        motion.close()
-        route.compose = false
+        overlayMounted = true
     }
 
     private var sectionTitle: String {
@@ -205,44 +152,6 @@ struct HomeView: View {
             case .space(let name): return store.spaceTitle(for: name) ?? "空间"
             }
         }
-    }
-
-    /// Clean bottom-anchored box expansion before the keyboard rises; pull grabber up for full-screen editing.
-    private func morphingComposer(containerHeight: CGFloat) -> some View {
-        let fullHeight = max(280, containerHeight - motion.keyboardHeight)
-        let expandedHeight = composerFullScreen ? fullHeight : max(composerHeight, 232)
-        let cornerRadius: CGFloat = composerFullScreen ? 16 : 20
-        return ZStack(alignment: .top) {
-            ComposerView(initial: route.prefill, captureID: route.captureID, defaultSpace: spaceScope.spaceName, embedded: true,
-                         fullScreen: composerFullScreen, closeRequested: motion.closing, onClose: requestClose)
-                .fixedSize(horizontal: false, vertical: !composerFullScreen)
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear
-                            .onAppear { if !composerFullScreen && proxy.size.height > 120 { composerHeight = proxy.size.height } }
-                            .onChange(of: proxy.size.height) { _, h in
-                                if !composerFullScreen && h > 120 && motion.presented {
-                                    withAnimation(.easeOut(duration: 0.18)) { composerHeight = h }
-                                }
-                            }
-                    }
-                }
-                .opacity(motion.presented ? 1 : 0)
-
-            captureBarLabel
-                .frame(height: collapsedBarHeight)
-                .opacity(motion.presented ? 0 : 1)
-                .allowsHitTesting(false)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: motion.presented ? expandedHeight : collapsedBarHeight, alignment: .top)
-        .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(motion.presented ? Color.primary.opacity(0.08) : Theme.green.opacity(0.14), lineWidth: 0.75)
-        )
-        .shadow(color: Color.black.opacity(motion.presented ? 0.16 : 0.05), radius: motion.presented ? 20 : 8, y: motion.presented ? 8 : 2)
     }
 
     private var page: some View {
@@ -429,8 +338,8 @@ struct HomeView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             captureBar
-                .opacity(motion.mounted ? 0 : 1)
-                .allowsHitTesting(!motion.mounted)
+                .opacity(overlayMounted ? 0 : 1)
+                .allowsHitTesting(!overlayMounted)
         }
     }
 
