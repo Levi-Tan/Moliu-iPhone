@@ -3,13 +3,71 @@ import SwiftUI
 struct HomeView: View {
     @EnvironmentObject private var store: MemoStore
     @EnvironmentObject private var route: CaptureRoute
+    @EnvironmentObject private var ai: AIWorkspace
     @State private var tab = 0
     @State private var search = ""
     @State private var selectedTag: String?
     @State private var selectedDate: Date?
     @State private var settings = false
     @State private var statsExpanded = false
+    @StateObject private var motion = ComposerMotion()
+    @State private var composerHeight: CGFloat = 276
     var body: some View {
+        GeometryReader { geometry in
+            let lift = motion.presented ? composerHeight + motion.keyboardHeight : 0
+            PushSurface(content: VStack(spacing: 0) {
+                page
+                    .padding(.bottom, motion.mounted ? 0 : motion.keyboardHeight)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .allowsHitTesting(!motion.mounted)
+                    .accessibilityHidden(motion.mounted)
+                if motion.mounted {
+                    ComposerView(initial: route.prefill, captureID: route.captureID, embedded: true,
+                                 closeRequested: motion.closing, onClose: requestClose)
+                        .frame(width: geometry.size.width)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background(Theme.card)
+                        .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5) }
+                        .background {
+                            GeometryReader { editor in
+                                Color.clear.preference(key: ComposerHeightKey.self, value: editor.size.height)
+                            }
+                        }
+                }
+                Spacer(minLength: 0)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .onPreferenceChange(ComposerHeightKey.self) { height in
+                    if height > 0 { composerHeight = height }
+                }
+                .environmentObject(store).environmentObject(route).environmentObject(ai),
+                extraHeight: composerHeight, lift: lift, duration: motion.duration, curve: motion.curve)
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                motion.keyboardHidden()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { event in
+                motion.keyboardChanged(event, container: geometry.frame(in: .global))
+            }
+        }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .background(Theme.background)
+        .onChange(of: route.compose) { _, open in
+            if open { openEditor() } else { requestClose() }
+        }
+        .onAppear { if route.compose { openEditor() } }
+        .onChange(of: motion.mounted) { _, mounted in if !mounted { route.prefill = "" } }
+        .sheet(isPresented: $settings) { SettingsView() }
+        .task { await store.refresh() }
+    }
+    private func openEditor() {
+        tab = 0; settings = false
+        motion.open()
+    }
+    private func requestClose() {
+        motion.close()
+        route.compose = false
+    }
+    private var page: some View {
         TabView(selection: $tab) {
             NavigationStack {
                 ScrollView {
@@ -39,10 +97,9 @@ struct HomeView: View {
                         ForEach(filtered) { memo in MemoCard(memo: memo, onTag: { selectedTag = $0; selectedDate = nil }) }
                     }.padding(.horizontal, Theme.pageInset).padding(.top, 22).padding(.bottom, 20)
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .scrollDismissesKeyboard(.never)
                 .background(Theme.background).refreshable { await store.refresh() }
                 .navigationTitle("墨流").navigationBarTitleDisplayMode(.inline)
-                .toolbar(route.compose ? .hidden : .visible, for: .navigationBar)
                 .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索记录与标签")
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -55,29 +112,13 @@ struct HomeView: View {
                     }
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !route.compose { captureBar }
+                    captureBar
                 }
             }.tabItem { Label("记录", systemImage: "rectangle.stack") }.tag(0)
             TagsView { tag in selectedTag = tag; selectedDate = nil; tab = 0 }
                 .tabItem { Label("标签", systemImage: "number") }.tag(1)
             ReviewView().tabItem { Label("回顾", systemImage: "clock.arrow.circlepath") }.tag(2)
         }
-        .toolbar(route.compose ? .hidden : .visible, for: .tabBar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if route.compose {
-                ComposerView(initial: route.prefill, captureID: route.captureID, embedded: true, onClose: {
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) { route.compose = false }
-                })
-                .background(Theme.card)
-                .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5) }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .onDisappear { route.prefill = "" }
-            }
-        }
-        .animation(.spring(response: 0.38, dampingFraction: 0.88), value: route.compose)
-        .onChange(of: route.compose) { _, open in if open { tab = 0; settings = false } }
-        .sheet(isPresented: $settings) { SettingsView() }
-        .task { await store.refresh() }
     }
     private var hasFilter: Bool { !search.isEmpty || selectedTag != nil || selectedDate != nil }
     private var filtered: [Memo] {

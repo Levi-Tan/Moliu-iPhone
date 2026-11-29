@@ -20,6 +20,16 @@ import WidgetKit
                     if ProcessInfo.processInfo.arguments.contains("--compose") {
                         route.capture("今天的小发现：给自己留一点空白，想法反而更清楚。\n\n#日常/灵感")
                     }
+                    if ProcessInfo.processInfo.arguments.contains("--motion-check") {
+                        try? await Task.sleep(for: .seconds(1))
+                        route.capture("动画检查：整页向上移动，收起时保留草稿。")
+                        try? await Task.sleep(for: .seconds(2))
+                        route.compose = false
+                        try? await Task.sleep(for: .seconds(1))
+                        route.capture("")
+                        try? await Task.sleep(for: .seconds(1))
+                        route.compose = false
+                    }
                     #endif
                 }
                 .task(id: store.account?.key) { ai.activate(store.account?.key) }

@@ -9,6 +9,7 @@ struct ComposerView: View {
     var initial: String = ""
     var captureID: UUID? = nil
     var embedded = false
+    var closeRequested = false
     var onClose: (() -> Void)? = nil
     @State private var text = ""
     @State private var visibility = "PRIVATE"
@@ -61,6 +62,11 @@ struct ComposerView: View {
             }
         }
             .onAppear(perform: initialize)
+            .onChange(of: closeRequested) { _, closing in
+                if closing {
+                    saveNewDraft(); focusTask?.cancel(); focused = false
+                } else { focusEditor() }
+            }
             .onChange(of: captureID) { _, _ in
                 guard initialized, memo == nil, !initial.isEmpty else { return }
                 text += (text.isEmpty ? "" : "\n\n") + initial
@@ -124,7 +130,11 @@ struct ComposerView: View {
     }
     private func closeEditor() {
         saveNewDraft()
-        if let onClose { onClose() } else { dismiss() }
+        if let onClose {
+            onClose()
+            focusTask?.cancel()
+            focused = false
+        } else { dismiss() }
     }
 
     private var header: some View {
@@ -243,7 +253,7 @@ struct ComposerView: View {
     private func focusEditor() {
         focusTask?.cancel()
         focusTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(180))
+            await Task.yield()
             guard !Task.isCancelled else { return }
             focused = true
         }
