@@ -222,11 +222,49 @@ import CryptoKit
         imageCache.setObject(data as NSData, forKey: key, cost: data.count)
         return data
     }
-    func saveProfile(displayName: String, description: String) async throws {
+    func saveProfile(username: String? = nil, displayName: String? = nil, email: String? = nil, description: String? = nil, avatarUrl: String? = nil, password: String? = nil) async throws {
         guard let client else { return }
-        let user = try await client.updateProfile(displayName: displayName, description: description)
+        let user = try await client.updateProfile(username: username, displayName: displayName, email: email, description: description, avatarUrl: avatarUrl, password: password)
         guard account?.key == client.account.key else { throw CancellationError() }
+        if avatarUrl != nil { imageCache.removeAllObjects() }
         account?.user = user; try Vault.save(client.account)
+    }
+    func loadGeneralSetting() async throws -> UserGeneralSetting {
+        guard let client else { return UserGeneralSetting(memoVisibility: defaultVisibility) }
+        return try await client.generalSetting()
+    }
+    func saveGeneralSetting(memoVisibility: String?, locale: String?, theme: String?) async throws -> UserGeneralSetting {
+        guard let client else { return UserGeneralSetting(locale: locale, memoVisibility: memoVisibility, theme: theme) }
+        let updated = try await client.updateGeneralSetting(memoVisibility: memoVisibility, locale: locale, theme: theme)
+        if let v = updated.memoVisibility, ["PRIVATE", "PROTECTED", "PUBLIC"].contains(v) {
+            defaultVisibility = v
+            _ = persist()
+        }
+        return updated
+    }
+    func listAccessTokens() async throws -> [PersonalAccessToken] {
+        guard let client else { return [] }
+        return try await client.listAccessTokens()
+    }
+    func createAccessToken(description: String, expiresInDays: Int) async throws -> (token: String, item: PersonalAccessToken?) {
+        guard let client else { throw ClientError.invalidResponse }
+        return try await client.createAccessToken(description: description, expiresInDays: expiresInDays)
+    }
+    func deleteAccessToken(name: String) async throws {
+        guard let client else { return }
+        try await client.deleteAccessToken(name: name)
+    }
+    func listWebhooks() async throws -> [UserWebhook] {
+        guard let client else { return [] }
+        return try await client.listWebhooks()
+    }
+    func createWebhook(displayName: String, url: String) async throws -> UserWebhook {
+        guard let client else { throw ClientError.invalidResponse }
+        return try await client.createWebhook(displayName: displayName, url: url)
+    }
+    func deleteWebhook(name: String) async throws {
+        guard let client else { return }
+        try await client.deleteWebhook(name: name)
     }
     func loadArchived() async throws {
         guard let client else { return }

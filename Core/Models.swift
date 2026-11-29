@@ -55,6 +55,31 @@ public struct MemosUser: Codable, Equatable, Sendable {
     public var title: String { displayName.flatMap { $0.isEmpty ? nil : $0 } ?? username ?? name }
 }
 
+public struct UserGeneralSetting: Codable, Equatable, Sendable {
+    public var locale: String?
+    public var memoVisibility: String?
+    public var theme: String?
+    public init(locale: String? = nil, memoVisibility: String? = nil, theme: String? = nil) {
+        self.locale = locale; self.memoVisibility = memoVisibility; self.theme = theme
+    }
+}
+
+public struct PersonalAccessToken: Codable, Identifiable, Equatable, Sendable {
+    public var name: String
+    public var description: String?
+    public var issuedAt: String?
+    public var expiresAt: String?
+    public var lastUsedAt: String?
+    public var id: String { name }
+}
+
+public struct UserWebhook: Codable, Identifiable, Equatable, Sendable {
+    public var name: String
+    public var displayName: String?
+    public var url: String
+    public var id: String { name }
+}
+
 public struct StoredCookie: Codable, Sendable {
     public var name: String
     public var value: String

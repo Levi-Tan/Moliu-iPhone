@@ -186,7 +186,10 @@ struct SettingsView: View {
                             Text(store.demo ? "正在体验界面" : (store.account?.server.absoluteString ?? "")).font(.caption).foregroundStyle(.secondary)
                         }
                     }.padding(.vertical, 8)
-                    NavigationLink("个人资料", destination: ProfileView())
+                    NavigationLink { ProfileView() } label: { Label("个人资料与密码", systemImage: "person.circle") }
+                    NavigationLink { PreferencesView() } label: { Label("偏好设置", systemImage: "slider.horizontal.3") }
+                    NavigationLink { AccessTokensView() } label: { Label("访问令牌", systemImage: "key.horizontal") }
+                    NavigationLink { WebhooksView() } label: { Label("Webhook", systemImage: "link") }
                 }
                 Section {
                     NavigationLink { AIWorkspaceView() } label: { Label("AI 回顾与通知", systemImage: "sparkles") }

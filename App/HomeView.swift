@@ -183,40 +183,22 @@ struct HomeView: View {
         }
     }
 
-    /// Real height-interpolated morph from the 54pt capture bar to the measured composer card.
+    /// GPU-composited floating composer card: avoids per-frame UITextView height relayout.
     private var morphingComposer: some View {
-        let targetHeight = motion.presented ? max(composerHeight, 224) : collapsedBarHeight
-        return ZStack(alignment: .top) {
-            ComposerView(initial: route.prefill, captureID: route.captureID, defaultSpace: spaceScope.spaceName, embedded: true,
-                         closeRequested: motion.closing, onClose: requestClose)
-                .fixedSize(horizontal: false, vertical: true)
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear
-                            .onAppear { if proxy.size.height > 120 { composerHeight = proxy.size.height } }
-                            .onChange(of: proxy.size.height) { _, h in
-                                if h > 120 {
-                                    withAnimation(.easeOut(duration: 0.2)) { composerHeight = h }
-                                }
-                            }
-                    }
-                }
-                .opacity(motion.presented ? 1 : 0)
-
-            captureBarLabel
-                .frame(height: collapsedBarHeight)
-                .opacity(motion.presented ? 0 : 1)
-                .allowsHitTesting(false)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: targetHeight, alignment: .top)
-        .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(motion.presented ? Color.primary.opacity(0.08) : Theme.green.opacity(0.14), lineWidth: 0.75)
-        )
-        .shadow(color: Color.black.opacity(motion.presented ? 0.18 : 0.05), radius: motion.presented ? 22 : 8, y: motion.presented ? 8 : 2)
+        ComposerView(initial: route.prefill, captureID: route.captureID, defaultSpace: spaceScope.spaceName, embedded: true,
+                     closeRequested: motion.closing, onClose: requestClose)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+            )
+            .shadow(color: Color.black.opacity(motion.presented ? 0.16 : 0.02), radius: motion.presented ? 20 : 4, y: motion.presented ? 8 : 2)
+            .scaleEffect(x: motion.presented ? 1 : 0.96, y: motion.presented ? 1 : 0.86, anchor: .bottom)
+            .offset(y: motion.presented ? 0 : 22)
+            .opacity(motion.presented ? 1 : 0)
     }
 
     private var page: some View {

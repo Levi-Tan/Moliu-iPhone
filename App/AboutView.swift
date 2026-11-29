@@ -26,7 +26,7 @@ struct AboutView: View {
                     Label("Memos 扩展", systemImage: "globe")
                 }
                 Link(destination: URL(string: "https://github.com/Levi-Tan/Moliu-iPhone/blob/main/LICENSE")!) {
-                    LabeledContent("开源许可", value: "MIT")
+                    LabeledContent("开源许可", value: "AGPL-3.0")
                 }
             }
         }.tint(Theme.green).navigationTitle("关于墨流").navigationBarTitleDisplayMode(.inline)

@@ -221,10 +221,72 @@ import Foundation
     }
     public func delete(_ memo: Memo) async throws { _ = try await request("/" + memo.name, method: "DELETE") }
 
-    public func updateProfile(displayName: String, description: String) async throws -> MemosUser {
-        let data = try await request("/" + account.user.name, method: "PATCH", body: ["name": account.user.name, "displayName": displayName, "description": description], query: [URLQueryItem(name: "updateMask", value: "displayName,description")])
+    public func updateProfile(username: String? = nil, displayName: String? = nil, email: String? = nil, description: String? = nil, avatarUrl: String? = nil, password: String? = nil) async throws -> MemosUser {
+        var body: [String: Any] = ["name": account.user.name]
+        var mask: [String] = []
+        if let username { body["username"] = username; mask.append("username") }
+        if let displayName { body["displayName"] = displayName; mask.append("display_name") }
+        if let email { body["email"] = email; mask.append("email") }
+        if let description { body["description"] = description; mask.append("description") }
+        if let avatarUrl { body["avatarUrl"] = avatarUrl; mask.append("avatar_url") }
+        if let password { body["password"] = password; mask.append("password") }
+        guard !mask.isEmpty else { return account.user }
+        let data = try await request("/" + account.user.name, method: "PATCH", body: body, query: [URLQueryItem(name: "updateMask", value: mask.joined(separator: ","))])
         let user = try JSONDecoder().decode(MemosUser.self, from: data)
         account.user = user; captureCookies(); return user
+    }
+
+    public func generalSetting() async throws -> UserGeneralSetting {
+        let data = try await request("/" + account.user.name + "/settings/GENERAL")
+        struct Wrapper: Decodable { var generalSetting: UserGeneralSetting? }
+        return try JSONDecoder().decode(Wrapper.self, from: data).generalSetting ?? UserGeneralSetting()
+    }
+
+    public func updateGeneralSetting(memoVisibility: String? = nil, locale: String? = nil, theme: String? = nil) async throws -> UserGeneralSetting {
+        var general: [String: Any] = [:]
+        if let memoVisibility { general["memoVisibility"] = memoVisibility }
+        if let locale { general["locale"] = locale }
+        if let theme { general["theme"] = theme }
+        let settingName = account.user.name + "/settings/GENERAL"
+        let body: [String: Any] = ["name": settingName, "generalSetting": general]
+        let data = try await request("/" + settingName, method: "PATCH", body: body, query: [URLQueryItem(name: "updateMask", value: "general_setting")])
+        struct Wrapper: Decodable { var generalSetting: UserGeneralSetting? }
+        return try JSONDecoder().decode(Wrapper.self, from: data).generalSetting ?? UserGeneralSetting(locale: locale, memoVisibility: memoVisibility, theme: theme)
+    }
+
+    public func listAccessTokens() async throws -> [PersonalAccessToken] {
+        let data = try await request("/" + account.user.name + "/personalAccessTokens")
+        struct Response: Decodable { var personalAccessTokens: [PersonalAccessToken]? }
+        return try JSONDecoder().decode(Response.self, from: data).personalAccessTokens ?? []
+    }
+
+    public func createAccessToken(description: String, expiresInDays: Int) async throws -> (token: String, item: PersonalAccessToken?) {
+        var body: [String: Any] = ["description": description]
+        if expiresInDays > 0 { body["expiresInDays"] = expiresInDays }
+        let data = try await request("/" + account.user.name + "/personalAccessTokens", method: "POST", body: body)
+        struct Response: Decodable { var personalAccessToken: PersonalAccessToken?; var token: String? }
+        let decoded = try JSONDecoder().decode(Response.self, from: data)
+        guard let token = decoded.token, !token.isEmpty else { throw ClientError.invalidResponse }
+        return (token, decoded.personalAccessToken)
+    }
+
+    public func deleteAccessToken(name: String) async throws {
+        _ = try await request("/" + name, method: "DELETE")
+    }
+
+    public func listWebhooks() async throws -> [UserWebhook] {
+        let data = try await request("/" + account.user.name + "/webhooks")
+        struct Response: Decodable { var webhooks: [UserWebhook]? }
+        return try JSONDecoder().decode(Response.self, from: data).webhooks ?? []
+    }
+
+    public func createWebhook(displayName: String, url: String) async throws -> UserWebhook {
+        let data = try await request("/" + account.user.name + "/webhooks", method: "POST", body: ["displayName": displayName, "url": url])
+        return try JSONDecoder().decode(UserWebhook.self, from: data)
+    }
+
+    public func deleteWebhook(name: String) async throws {
+        _ = try await request("/" + name, method: "DELETE")
     }
 
     public func avatarData(retry: Bool = true) async throws -> Data {
