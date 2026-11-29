@@ -13,8 +13,8 @@ struct MemoCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 6) {
-                Text(memo.date, format: .dateTime.year().month().day().hour().minute())
-                if memo.pinned == true { Image(systemName: "pin.fill").foregroundStyle(.indigo) }
+                Text(memo.date, format: .dateTime.month().day().hour().minute())
+                if memo.pinned == true { Image(systemName: "pin.fill").foregroundStyle(Theme.green) }
                 if memo.state == "ARCHIVED" { Image(systemName: "archivebox").accessibilityLabel("已归档") }
                 Spacer()
                 if busy { ProgressView().controlSize(.mini) }
@@ -38,11 +38,11 @@ struct MemoCard: View {
                     Button("删除", systemImage: "trash", role: .destructive) { confirmDelete = true }
                 } label: { Image(systemName: "ellipsis").frame(width: 30, height: 24).contentShape(Rectangle()) }
                     .accessibilityLabel("记录操作").disabled(busy)
-            }.font(.caption2).foregroundStyle(.tertiary)
+            }.font(.caption2).foregroundStyle(.secondary)
             Text(markdown).font(.system(size: 16)).lineSpacing(6)
                 .lineLimit(expanded ? nil : 14).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
             if memo.content.count > 450 {
-                Button(expanded ? "收起" : "展开全文") { withAnimation { expanded.toggle() } }.font(.caption).foregroundStyle(.indigo)
+                Button(expanded ? "收起" : "展开全文") { withAnimation { expanded.toggle() } }.font(.caption).foregroundStyle(Theme.green)
             }
             if let attachments = memo.attachments, !attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -57,8 +57,7 @@ struct MemoCard: View {
                 FlowLayout(spacing: 7) {
                     ForEach(memo.extractedTags, id: \.self) { tag in
                         Button { onTag?(tag) } label: {
-                            Text("# " + tag).font(.caption).foregroundStyle(.indigo).padding(.horizontal, 9).padding(.vertical, 5)
-                                .background(Color.indigo.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                            Text("# " + tag).font(.caption).foregroundStyle(Theme.green).padding(.vertical, 3).padding(.trailing, 7)
                         }.buttonStyle(.plain)
                     }
                 }
@@ -66,7 +65,7 @@ struct MemoCard: View {
             if memo.visibility != nil && memo.visibility != "PRIVATE" {
                 Label(memo.visibility == "PUBLIC" ? "公开记录" : "非私密记录", systemImage: "globe").font(.caption2).foregroundStyle(.secondary)
             }
-        }.padding(20).background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
+        }.padding(22).background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
             .sheet(isPresented: $editing) { ComposerView(memo: memo) }
             .sheet(isPresented: $details) { RelatedMemosView(memoID: memo.id) }
             .confirmationDialog("删除这条记录？此操作会同步到 Memos。", isPresented: $confirmDelete, titleVisibility: .visible) {

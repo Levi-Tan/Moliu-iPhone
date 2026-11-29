@@ -8,7 +8,7 @@ struct AvatarView: View {
     var body: some View {
         Group {
             if let image { Image(uiImage: image).resizable().scaledToFill() }
-            else { Text(String(user?.title.prefix(1) ?? "墨")).font(.system(size: size * 0.4, weight: .medium)).foregroundStyle(.indigo).frame(maxWidth: .infinity, maxHeight: .infinity).background(.indigo.opacity(0.08)) }
+            else { Text(String(user?.title.prefix(1) ?? "墨")).font(.system(size: size * 0.4, weight: .medium)).foregroundStyle(Theme.green).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.green.opacity(0.08)) }
         }.frame(width: size, height: size).clipShape(Circle())
             .accessibilityLabel(user?.title ?? "账号")
             .task(id: (store.account?.key ?? "") + (user?.avatarUrl ?? "")) {
@@ -43,7 +43,7 @@ struct ProfileView: View {
                 Task { @MainActor in
                     defer { busy = false }
                     do { try await store.saveProfile(displayName: name, description: bio); message = "已与网页端同步" }
-                    catch { message = error.localizedDescription }
+                    catch { if !RequestFailure.isCancellation(error) && !Task.isCancelled { message = error.localizedDescription } }
                 }
             }.disabled(busy || store.demo)
         }.navigationTitle("个人资料").navigationBarTitleDisplayMode(.inline)
@@ -65,6 +65,6 @@ struct ArchiveView: View {
             .task { await load() }.refreshable { await load() }
     }
     private func load() async {
-        do { try await store.loadArchived() } catch { message = error.localizedDescription }
+        do { try await store.loadArchived() } catch { if !RequestFailure.isCancellation(error) && !Task.isCancelled { message = error.localizedDescription } }
     }
 }

@@ -8,6 +8,8 @@ struct ComposerView: View {
     var memo: Memo? = nil
     var initial: String = ""
     var captureID: UUID? = nil
+    var embedded = false
+    var onClose: (() -> Void)? = nil
     @State private var text = ""
     @State private var visibility = "PRIVATE"
     @State private var visibilityChosen = false
@@ -25,37 +27,39 @@ struct ComposerView: View {
     @State private var suggestedTags: [String] = []
     @State private var suggestionError: String?
     @State private var suggestionTask: Task<Void, Never>?
+    @State private var focusTask: Task<Void, Never>?
     @FocusState private var focused: Bool
 
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                editor
-                if let saveError {
-                    Text(saveError).font(.caption).foregroundStyle(.red).padding(.horizontal, 24).padding(.vertical, 8)
+        Group {
+            if embedded {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text("写一条").font(.subheadline.weight(.medium))
+                        Spacer()
+                        Button(action: closeEditor) { Image(systemName: "chevron.down").font(.system(size: 14, weight: .medium)).frame(width: 36, height: 32) }
+                            .foregroundStyle(.secondary).disabled(busy).accessibilityLabel("收起并保留草稿")
+                    }.padding(.leading, 26).padding(.trailing, 16).padding(.top, 10)
+                    content
+                }.padding(.bottom, 6)
+            } else {
+                NavigationStack {
+                    content.background(Theme.card)
+                        .navigationTitle("编辑记录").navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("取消") {
+                                    if hasUnsavedEdits { confirmClose = true } else { closeEditor() }
+                                }.disabled(busy)
+                            }
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(action: save) { if busy { ProgressView() } else { Text("保存").fontWeight(.semibold) } }
+                                    .disabled(cannotSave)
+                            }
+                        }
                 }
-                if !photos.isEmpty { photoStrip }
-                if tags { existingTags }
-                if suggestionRequested || suggesting { suggestionPanel }
-                formattingBar
             }
-            .background(Theme.card)
-            .navigationTitle(memo == nil ? "新建记录" : "编辑记录").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        if hasUnsavedEdits { confirmClose = true }
-                        else { dismiss() }
-                    }.disabled(busy)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(action: save) {
-                        if busy { ProgressView() }
-                        else { Text(memo == nil ? "记录" : "保存").fontWeight(.semibold) }
-                    }.disabled(busy || loadingPhotos || (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty))
-                }
-            }
+        }
             .onAppear(perform: initialize)
             .onChange(of: captureID) { _, _ in
                 guard initialized, memo == nil, !initial.isEmpty else { return }
@@ -72,7 +76,7 @@ struct ComposerView: View {
                 do {
                     try await Task.sleep(for: .milliseconds(300))
                     try Task.checkCancellation()
-                    if !submitted && !busy { store.saveDraft(text) }
+                    if !submitted && !busy { store.saveDraft(text, visibility: visibilityChosen ? visibility : nil) }
                 } catch { /* A new keystroke replaces this pending draft save. */ }
             }
             .onChange(of: scenePhase) { _, phase in
@@ -81,13 +85,46 @@ struct ComposerView: View {
             .onDisappear {
                 saveNewDraft()
                 suggestionTask?.cancel()
+                focusTask?.cancel()
             }
             .onChange(of: photoSelection) { _, items in loadPhotos(items) }
             .interactiveDismissDisabled(busy || hasUnsavedEdits)
             .confirmationDialog("放弃这次编辑？", isPresented: $confirmClose, titleVisibility: .visible) {
-                Button("放弃修改", role: .destructive) { dismiss() }
+                Button("放弃修改", role: .destructive) { closeEditor() }
             }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            editor.frame(height: embedded ? 126 : nil)
+            if let saveError {
+                Text(saveError).font(.caption).foregroundStyle(.red).padding(.horizontal, 26).padding(.vertical, 8)
+            }
+            if embedded {
+                if !photos.isEmpty || tags || suggestionRequested || suggesting {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if !photos.isEmpty { photoStrip }
+                            if tags { existingTags }
+                            if suggestionRequested || suggesting { suggestionPanel }
+                        }
+                    }.frame(maxHeight: 112)
+                }
+            } else {
+                if !photos.isEmpty { photoStrip }
+                if tags { existingTags }
+                if suggestionRequested || suggesting { suggestionPanel }
+            }
+            formattingBar
         }
+    }
+    private var cannotSave: Bool {
+        busy || loadingPhotos || (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty)
+    }
+    private func closeEditor() {
+        saveNewDraft()
+        if let onClose { onClose() } else { dismiss() }
     }
 
     private var header: some View {
@@ -99,7 +136,7 @@ struct ComposerView: View {
                 if !["PRIVATE", "PROTECTED", "PUBLIC"].contains(visibility) {
                     Text(visibility == "SPACE" ? "保留空间可见性" : "保留原可见性").tag(visibility)
                 }
-            }.pickerStyle(.menu).font(.caption).tint(.indigo).disabled(busy)
+            }.pickerStyle(.menu).font(.caption).tint(Theme.green).disabled(busy)
             Spacer()
             Text("\(text.count) 字").font(.caption).monospacedDigit().foregroundStyle(.secondary)
         }.padding(.horizontal, 20).padding(.top, 14)
@@ -108,12 +145,12 @@ struct ComposerView: View {
     private var editor: some View {
         ZStack(alignment: .topLeading) {
             if text.isEmpty {
-                Text("写下记录…\n\n使用 #标签 整理内容。")
-                    .font(.system(size: 18)).foregroundStyle(.tertiary).lineSpacing(10)
-                    .padding(.horizontal, 29).padding(.top, 22).allowsHitTesting(false)
+                Text("让想法在这里停一会儿…")
+                    .font(.system(size: 17)).foregroundStyle(.tertiary).lineSpacing(7)
+                    .padding(.horizontal, 30).padding(.top, 13).allowsHitTesting(false)
             }
-            TextEditor(text: $text).font(.system(size: 18)).lineSpacing(8)
-                .scrollContentBackground(.hidden).padding(.horizontal, 24).padding(.top, 14)
+            TextEditor(text: $text).font(.system(size: 17)).lineSpacing(7)
+                .scrollContentBackground(.hidden).padding(.horizontal, 25).padding(.top, 5)
                 .focused($focused).disabled(busy).accessibilityIdentifier("memoEditor")
         }
     }
@@ -145,7 +182,7 @@ struct ComposerView: View {
             HStack {
                 ForEach(store.tags, id: \.0) { tag in
                     Button("#" + tag.0) { insert("#" + tag.0 + " "); tags = false }
-                        .font(.caption).padding(9).background(Color.indigo.opacity(0.08), in: Capsule())
+                        .font(.caption).padding(9).background(Theme.green.opacity(0.08), in: Capsule())
                 }
                 if store.tags.isEmpty {
                     Text("输入 #标签，使用 / 连接层级。").font(.caption).foregroundStyle(.secondary)
@@ -168,7 +205,7 @@ struct ComposerView: View {
                     ForEach(availableSuggestedTags, id: \.self) { tag in
                         Button("#" + tag) { insert("#" + tag + " ") }
                             .font(.caption).padding(.horizontal, 10).padding(.vertical, 7)
-                            .background(Color.indigo.opacity(0.08), in: Capsule()).disabled(busy)
+                            .background(Theme.green.opacity(0.08), in: Capsule()).disabled(busy)
                     }
                 }
             }
@@ -176,24 +213,40 @@ struct ComposerView: View {
     }
 
     private var formattingBar: some View {
-        HStack(spacing: 22) {
-            PasteButton(payloadType: String.self) { values in
-                insert(values.joined(separator: "\n"))
-            }.labelStyle(.iconOnly).disabled(busy).accessibilityLabel("粘贴收集文字")
+        HStack(spacing: 18) {
             if memo == nil && !store.demo {
                 PhotosPicker(selection: $photoSelection, maxSelectionCount: max(1, 6 - photos.count), matching: .images) {
                     if loadingPhotos { ProgressView() } else { Image(systemName: "photo") }
                 }.disabled(loadingPhotos || photos.count >= 6 || busy).accessibilityLabel("添加照片")
             }
             Button { tags.toggle() } label: { Image(systemName: "number") }.disabled(busy).accessibilityLabel("选择标签")
-            Button { insert("\n- [ ] ") } label: { Image(systemName: "checklist") }.disabled(busy).accessibilityLabel("插入待办")
-            Button { insert("\n> ") } label: { Image(systemName: "text.quote") }.disabled(busy).accessibilityLabel("插入引用")
-            Spacer(minLength: 8)
-            Button(action: requestSuggestions) {
-                Label("建议标签", systemImage: "sparkles").font(.caption)
-            }.disabled(suggesting || busy || store.demo || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }.font(.title3).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.vertical, 20)
-            .background(Theme.background.opacity(0.5))
+            PasteButton(payloadType: String.self) { values in insert(values.joined(separator: "\n")) }
+                .labelStyle(.iconOnly).disabled(busy).accessibilityLabel("粘贴收集文字")
+            Menu {
+                Button("插入待办", systemImage: "checklist") { insert("\n- [ ] ") }
+                Button("插入引用", systemImage: "text.quote") { insert("\n> ") }
+                Button("AI 建议标签", systemImage: "sparkles", action: requestSuggestions)
+                    .disabled(suggesting || store.demo || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } label: { Image(systemName: "ellipsis").frame(width: 25, height: 30) }.disabled(busy).accessibilityLabel("更多编辑工具")
+            Spacer(minLength: 4)
+            if embedded {
+                Button(action: save) {
+                    HStack(spacing: 6) {
+                        if busy { ProgressView().tint(.white) }
+                        else { Text("发布"); Image(systemName: "arrow.up").font(.caption.weight(.semibold)) }
+                    }.font(.subheadline.weight(.medium)).foregroundStyle(.white).padding(.horizontal, 5).padding(.vertical, 3)
+                }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(cannotSave)
+            }
+        }.font(.system(size: 18)).foregroundStyle(.secondary)
+            .padding(.horizontal, 26).padding(.top, 9).padding(.bottom, 13)
+    }
+    private func focusEditor() {
+        focusTask?.cancel()
+        focusTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            focused = true
+        }
     }
 
     private var originalVisibility: String { memo?.visibility ?? "PRIVATE" }
@@ -210,17 +263,18 @@ struct ComposerView: View {
         guard !initialized else { return }
         text = memo?.content ?? (initial.isEmpty ? store.draft : (store.draft.isEmpty ? initial : store.draft + "\n\n" + initial))
         photos = memo == nil ? store.draftPhotos : []
-        visibility = memo?.visibility ?? store.defaultVisibility
+        visibility = memo?.visibility ?? store.draftVisibility ?? store.defaultVisibility
+        visibilityChosen = memo == nil && store.draftVisibility != nil
         initialized = true
         #if DEBUG
-        focused = !ProcessInfo.processInfo.arguments.contains("--capture")
+        if !ProcessInfo.processInfo.arguments.contains("--capture") { focusEditor() }
         #else
-        focused = true
+        focusEditor()
         #endif
     }
 
     private func saveNewDraft() {
-        if memo == nil && initialized && !submitted { store.saveDraft(text) }
+        if memo == nil && initialized && !submitted { store.saveDraft(text, visibility: visibilityChosen ? visibility : nil) }
     }
 
     private func save() {
@@ -237,7 +291,7 @@ struct ComposerView: View {
             if success {
                 submitted = true
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                dismiss()
+                closeEditor()
             } else { saveError = store.error ?? "保存失败，请重试。" }
         }
     }

@@ -13,8 +13,8 @@ struct HomeView: View {
         TabView(selection: $tab) {
             NavigationStack {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        if store.demo { Label("体验模式", systemImage: "sparkles").font(.caption).foregroundStyle(.indigo).padding(.horizontal, 4) }
+                    LazyVStack(alignment: .leading, spacing: 20) {
+                        if store.demo { Label("体验模式", systemImage: "sparkles").font(.caption).foregroundStyle(Theme.green).padding(.horizontal, 4) }
                         if !store.pending.isEmpty { pendingSection }
                         HStack {
                             Text(selectedTag.map { "# " + $0 } ?? "全部记录").font(.subheadline.weight(.semibold))
@@ -25,23 +25,25 @@ struct HomeView: View {
                             }
                             Button { withAnimation(.easeInOut(duration: 0.2)) { statsExpanded.toggle() } } label: {
                                 Image(systemName: statsExpanded ? "chevron.up" : "chart.bar.xaxis").frame(width: 36, height: 32)
-                            }.foregroundStyle(statsExpanded ? Color.indigo : Color.secondary)
+                            }.foregroundStyle(statsExpanded ? Theme.green : Color.secondary)
                                 .accessibilityLabel(statsExpanded ? "收起记录活动" : "展开记录活动")
                         }.padding(.top, 8).padding(.horizontal, 4)
                         if statsExpanded { activityPanel }
                         if let selectedDate {
-                            Label(selectedDate.formatted(date: .complete, time: .omitted), systemImage: "calendar").font(.caption).foregroundStyle(.indigo).padding(.horizontal, 4)
+                            Label(selectedDate.formatted(date: .complete, time: .omitted), systemImage: "calendar").font(.caption).foregroundStyle(Theme.green).padding(.horizontal, 4)
                         }
                         if store.loading && store.memos.isEmpty { ProgressView("正在读取记录…").frame(maxWidth: .infinity).padding(40) }
                         else if filtered.isEmpty {
                             ContentUnavailableView(hasFilter ? "没有匹配的记录" : "还没有记录", systemImage: hasFilter ? "magnifyingglass" : "square.and.pencil", description: Text(hasFilter ? "试试其他关键词，或清除筛选。" : "轻点下方「新建记录」开始。"))
                         }
                         ForEach(filtered) { memo in MemoCard(memo: memo, onTag: { selectedTag = $0; selectedDate = nil }) }
-                    }.padding(16)
+                    }.padding(.horizontal, Theme.pageInset).padding(.top, 22).padding(.bottom, 20)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .background(Theme.background).refreshable { await store.refresh() }
                 .navigationTitle("墨流").navigationBarTitleDisplayMode(.inline)
-                .searchable(text: $search, prompt: "搜索记录与标签")
+                .toolbar(route.compose ? .hidden : .visible, for: .navigationBar)
+                .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索记录与标签")
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { settings = true } label: {
@@ -52,12 +54,28 @@ struct HomeView: View {
                         Button { route.compose = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("新建记录")
                     }
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) { captureBar }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if !route.compose { captureBar }
+                }
             }.tabItem { Label("记录", systemImage: "rectangle.stack") }.tag(0)
             TagsView { tag in selectedTag = tag; selectedDate = nil; tab = 0 }
                 .tabItem { Label("标签", systemImage: "number") }.tag(1)
             ReviewView().tabItem { Label("回顾", systemImage: "clock.arrow.circlepath") }.tag(2)
         }
+        .toolbar(route.compose ? .hidden : .visible, for: .tabBar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if route.compose {
+                ComposerView(initial: route.prefill, captureID: route.captureID, embedded: true, onClose: {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) { route.compose = false }
+                })
+                .background(Theme.card)
+                .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5) }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .onDisappear { route.prefill = "" }
+            }
+        }
+        .animation(.spring(response: 0.38, dampingFraction: 0.88), value: route.compose)
+        .onChange(of: route.compose) { _, open in if open { tab = 0; settings = false } }
         .sheet(isPresented: $settings) { SettingsView() }
         .task { await store.refresh() }
     }
@@ -84,15 +102,17 @@ struct HomeView: View {
     }
     private var captureBar: some View {
         Button { route.compose = true } label: {
-            HStack(spacing: 13) {
-                Image(systemName: "square.and.pencil").font(.title3).foregroundStyle(.indigo)
-                Text(store.draft.isEmpty && store.draftPhotos.isEmpty ? "新建记录" : "继续草稿").font(.subheadline).foregroundStyle(.primary)
+            HStack(spacing: 12) {
+                Image(systemName: "pencil.line").font(.system(size: 17)).foregroundStyle(Theme.green)
+                Text(store.draft.isEmpty && store.draftPhotos.isEmpty ? "此刻，想记点什么？" : "继续上次的草稿")
+                    .font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
-                Image(systemName: "plus").font(.headline).foregroundStyle(.indigo).frame(width: 32, height: 32)
-            }.padding(.horizontal, 14).padding(.vertical, 10).background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.06)))
-                .padding(.horizontal, 16).padding(.vertical, 10)
-        }.buttonStyle(.plain).background(.ultraThinMaterial)
+                Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.green)
+            }.padding(.horizontal, 19).padding(.vertical, 17)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 19))
+                .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(Theme.green.opacity(0.12), lineWidth: 0.75))
+                .padding(.horizontal, Theme.pageInset).padding(.top, 8).padding(.bottom, 12)
+        }.buttonStyle(.plain).background(Theme.background)
     }
     private var pendingSection: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -124,7 +144,7 @@ struct HeatmapView: View {
                             let count = counts[date, default: 0]
                             Button { select?(date) } label: {
                                 RoundedRectangle(cornerRadius: 2)
-                                    .fill(count == 0 ? Color.secondary.opacity(0.08) : Color.indigo.opacity(min(0.25 + Double(count) * 0.18, 1)))
+                                    .fill(count == 0 ? Color.secondary.opacity(0.08) : Theme.green.opacity(min(0.25 + Double(count) * 0.18, 1)))
                                     .aspectRatio(1, contentMode: .fit)
                             }.buttonStyle(.plain)
                                 .accessibilityLabel("\(date.formatted(date: .abbreviated, time: .omitted))，\(count) 条记录")
@@ -132,7 +152,7 @@ struct HeatmapView: View {
                     }
                 }
             }
-            HStack { Text("最近 112 天"); Spacer(); Text("少"); ForEach(0..<4, id: \.self) { i in RoundedRectangle(cornerRadius: 2).fill(Color.indigo.opacity(0.15 + Double(i) * 0.25)).frame(width: 8, height: 8) }; Text("多") }.font(.system(size: 9)).foregroundStyle(.tertiary)
+            HStack { Text("最近 112 天"); Spacer(); Text("少"); ForEach(0..<4, id: \.self) { i in RoundedRectangle(cornerRadius: 2).fill(Theme.green.opacity(0.15 + Double(i) * 0.25)).frame(width: 8, height: 8) }; Text("多") }.font(.system(size: 9)).foregroundStyle(.tertiary)
         }
     }
 }

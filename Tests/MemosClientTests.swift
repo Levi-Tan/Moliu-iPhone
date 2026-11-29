@@ -37,6 +37,14 @@ final class MemosClientTests: XCTestCase {
         XCTAssertNotEqual(memo.date, .distantPast)
         XCTAssertNotNil(Memo.parseDate("2026-11-29T02:01:00Z"))
     }
+    func testCancellationClassificationDoesNotHideFailures() {
+        XCTAssertTrue(RequestFailure.isCancellation(CancellationError()))
+        XCTAssertTrue(RequestFailure.isCancellation(URLError(.cancelled)))
+        XCTAssertTrue(RequestFailure.isCancellation(NSError(domain: NSURLErrorDomain, code: -999)))
+        XCTAssertFalse(RequestFailure.isCancellation(URLError(.timedOut)))
+        XCTAssertFalse(RequestFailure.isCancellation(URLError(.notConnectedToInternet)))
+        XCTAssertFalse(RequestFailure.isCancellation(ClientError.http(401, "expired")))
+    }
     @MainActor func testServerVisibilityAndUnknownFallback() async throws {
         let client = client()
         for value in ["PUBLIC", "PROTECTED", "PRIVATE", "SPACE", "unexpected"] {

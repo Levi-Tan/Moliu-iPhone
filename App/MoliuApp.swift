@@ -17,6 +17,9 @@ import WidgetKit
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("--demo") { store.startDemo() }
                     if ProcessInfo.processInfo.arguments.contains("--capture") { route.compose = true }
+                    if ProcessInfo.processInfo.arguments.contains("--compose") {
+                        route.capture("今天的小发现：给自己留一点空白，想法反而更清楚。\n\n#日常/灵感")
+                    }
                     #endif
                 }
                 .task(id: store.account?.key) { ai.activate(store.account?.key) }
@@ -38,7 +41,7 @@ import WidgetKit
     @Published var prefill = ""
     @Published var captureID = UUID()
     func capture(_ text: String) {
-        prefill = text; captureID = UUID(); compose = true
+        prefill = text; captureID = UUID(); insights = false; compose = true
     }
     @Published var insights = false
 }
@@ -48,7 +51,7 @@ struct QuickMemoIntent: AppIntent {
     static var description = IntentDescription("打开墨流，快速记录到 Memos。可配合 Siri、操作按钮与轻点背面。")
     static var openAppWhenRun = true
     @MainActor func perform() async throws -> some IntentResult {
-        CaptureRoute.shared.compose = true
+        CaptureRoute.shared.capture("")
         return .result()
     }
 }
@@ -73,11 +76,6 @@ struct MoliuShortcuts: AppShortcutsProvider {
     }
 }
 
-enum Theme {
-    static let green = Color.indigo
-    static let background = Color(uiColor: .systemGroupedBackground)
-    static let card = Color(uiColor: .secondarySystemGroupedBackground)
-}
 
 struct RootView: View {
     @EnvironmentObject private var store: MemoStore
@@ -90,9 +88,6 @@ struct RootView: View {
         .alert("提示", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("知道了") { store.error = nil }
         } message: { Text(store.error ?? "") }
-        .sheet(isPresented: Binding(get: { route.compose && store.account != nil }, set: { route.compose = $0 })) {
-            ComposerView(initial: route.prefill, captureID: route.captureID).onDisappear { route.prefill = "" }
-        }
         .sheet(isPresented: $route.insights) { NavigationStack { AIWorkspaceView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { route.insights = false } } } } }
     }
 }

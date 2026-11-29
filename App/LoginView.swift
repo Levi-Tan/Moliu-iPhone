@@ -16,7 +16,7 @@ struct LoginView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 16) {
                         BrandMark().padding(10).frame(width: 64, height: 64)
-                            .background(Color.indigo.opacity(0.08), in: RoundedRectangle(cornerRadius: 17))
+                            .background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 17))
                         Text("墨流").font(.largeTitle.weight(.bold))
                         Text("Memos 的原生记录客户端") .font(.subheadline).foregroundStyle(.secondary)
                     }.padding(.top, 24)
@@ -53,12 +53,12 @@ struct LoginView: View {
                             }
                         } label: {
                             HStack { Spacer(); if busy { ProgressView().tint(.white) }; Text(busy ? "正在连接…" : "开始记录").fontWeight(.semibold); if !busy { Image(systemName: "arrow.right") }; Spacer() }.padding(15)
-                        }.buttonStyle(.plain).foregroundStyle(.white).background(Color.indigo, in: RoundedRectangle(cornerRadius: 15))
+                        }.buttonStyle(.plain).foregroundStyle(.white).background(Theme.green, in: RoundedRectangle(cornerRadius: 15))
                             .disabled(busy || server.isEmpty || (useToken ? token.isEmpty : username.isEmpty || password.isEmpty))
                     }.padding(24).background(Theme.card, in: RoundedRectangle(cornerRadius: 24))
                     VStack(spacing: 16) {
                         Label("登录凭据安全保存在 iPhone 钥匙串", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
-                        Button("体验界面") { store.startDemo() }.font(.subheadline).foregroundStyle(.indigo)
+                        Button("体验界面") { store.startDemo() }.font(.subheadline).foregroundStyle(Theme.green)
                     }.frame(maxWidth: .infinity)
                 }.padding(24).frame(maxWidth: 560)
             }.background(Theme.background).scrollDismissesKeyboard(.interactively)

@@ -13,13 +13,14 @@ import CryptoKit
     @Published var lastSync: Date?
     @Published var demo = false
     @Published var defaultVisibility = "PRIVATE"
+    @Published var draftVisibility: String?
     @Published var draft = ""
     @Published var draftPhotos: [PendingPhoto] = []
     private var client: MemosClient?
     private let monitor = NWPathMonitor()
     private var generation = UUID()
     private let imageCache = NSCache<NSString, NSData>()
-    private struct Cache: Codable { var accountKey: String; var memos: [Memo]; var pending: [PendingMemo]; var draft: String; var lastSync: Date?; var draftPhotos: [PendingPhoto]?; var defaultVisibility: String? }
+    private struct Cache: Codable { var accountKey: String; var memos: [Memo]; var pending: [PendingMemo]; var draft: String; var lastSync: Date?; var draftPhotos: [PendingPhoto]?; var defaultVisibility: String?; var draftVisibility: String? }
     private var cacheURL: URL? {
         guard let account else { return nil }
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Moliu", isDirectory: true)
@@ -40,7 +41,7 @@ import CryptoKit
     func activate(_ client: MemosClient) {
         generation = UUID(); self.client = client; account = client.account; demo = false
         archived = []; imageCache.removeAllObjects()
-        defaultVisibility = "PRIVATE"
+        defaultVisibility = "PRIVATE"; draftVisibility = nil
         memos = []; pending = []; draft = ""; draftPhotos = []; lastSync = nil
         if let url = cacheURL, let data = try? Data(contentsOf: url) {
             do {
@@ -49,6 +50,7 @@ import CryptoKit
                 memos = cache.memos; pending = cache.pending; draft = cache.draft; lastSync = cache.lastSync
                 draftPhotos = cache.draftPhotos ?? []
                 defaultVisibility = cache.defaultVisibility ?? "PRIVATE"
+                draftVisibility = cache.draftVisibility
             } catch { self.error = "本地缓存读取失败，原文件已保留：\(error.localizedDescription)" }
         }
         let run = generation
@@ -68,12 +70,12 @@ import CryptoKit
         guard !demo, let url = cacheURL, let account else { return demo }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(Cache(accountKey: account.key, memos: memos, pending: pending, draft: draft, lastSync: lastSync, draftPhotos: draftPhotos, defaultVisibility: defaultVisibility))
+            let data = try JSONEncoder().encode(Cache(accountKey: account.key, memos: memos, pending: pending, draft: draft, lastSync: lastSync, draftPhotos: draftPhotos, defaultVisibility: defaultVisibility, draftVisibility: draftVisibility))
             try data.write(to: url, options: [.atomic, .completeFileProtection])
             return true
         } catch { self.error = "无法保存到本机，请保留编辑器中的文字：\(error.localizedDescription)"; return false }
     }
-    func saveDraft(_ text: String) { draft = text; _ = persist() }
+    func saveDraft(_ text: String, visibility: String? = nil) { draft = text; draftVisibility = visibility; _ = persist() }
     func saveDraftPhotos(_ photos: [PendingPhoto]) { draftPhotos = photos; _ = persist() }
     func refresh() async {
         guard !loading, !syncing, let client, !demo else { return }
@@ -98,7 +100,7 @@ import CryptoKit
             guard generation == run else { return }
             memos = Dictionary(all.map { ($0.name, $0) }, uniquingKeysWith: { _, new in new }).values.sorted { $0.date > $1.date }
             lastSync = Date(); _ = persist()
-        } catch { if generation == run { self.error = error.localizedDescription } }
+        } catch { if generation == run && !RequestFailure.isCancellation(error) && !Task.isCancelled { self.error = error.localizedDescription } }
     }
     /// Keep the last known account default when offline or using an older server.
     func refreshDefaultVisibility() async {
@@ -107,18 +109,19 @@ import CryptoKit
         guard let value = try? await client.defaultVisibility(), generation == run else { return }
         defaultVisibility = value; _ = persist()
     }
-    func enqueue(_ content: String, photos: [PendingPhoto] = [], visibility: String = "PRIVATE") async -> Bool {
+    func enqueue(_ content: String, photos: [PendingPhoto] = [], visibility: String = "PRIVATE", clearDraft: Bool = true) async -> Bool {
         var text = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !photos.isEmpty else { return false }
         if text.isEmpty { text = "📷" }
         if demo {
             memos.insert(Memo(name: "demo/" + UUID().uuidString, content: text, createTime: ISO8601DateFormatter().string(from: Date())), at: 0)
-            draft = ""; draftPhotos = []; return true
+            if clearDraft { draft = ""; draftPhotos = []; draftVisibility = nil }; return true
         }
         let item = PendingMemo(content: text, photos: photos, visibility: visibility)
         pending.append(item)
-        let previousDraft = draft; let previousPhotos = draftPhotos; draft = ""; draftPhotos = []
-        guard persist() else { pending.removeAll { $0.id == item.id }; draft = previousDraft; draftPhotos = previousPhotos; return false }
+        let previousDraft = draft; let previousPhotos = draftPhotos; let previousVisibility = draftVisibility
+        if clearDraft { draft = ""; draftPhotos = []; draftVisibility = nil }
+        guard persist() else { pending.removeAll { $0.id == item.id }; draft = previousDraft; draftPhotos = previousPhotos; draftVisibility = previousVisibility; return false }
         Task { await syncPending() }
         return true
     }
@@ -128,7 +131,7 @@ import CryptoKit
         syncing = true
         defer { if generation == run { syncing = false } }
         do { try await flush(client: client, run: run) }
-        catch { if generation == run { self.error = "记录已保存在本机，尚未同步。\n" + error.localizedDescription } }
+        catch { if generation == run && !RequestFailure.isCancellation(error) && !Task.isCancelled { self.error = "记录已保存在本机，尚未同步。\n" + error.localizedDescription } }
     }
     private func flush(client: MemosClient, run: UUID) async throws {
         while let item = pending.first {
@@ -153,7 +156,7 @@ import CryptoKit
             if updated.state == "ARCHIVED" { archived.insert(updated, at: 0) }
             else { memos.append(updated); memos.sort { $0.date > $1.date } }
             _ = persist(); return true
-        } catch { if generation == run { self.error = error.localizedDescription }; return false }
+        } catch { if generation == run && !RequestFailure.isCancellation(error) && !Task.isCancelled { self.error = error.localizedDescription }; return false }
     }
     func delete(_ memo: Memo) async {
         let run = generation
@@ -162,13 +165,13 @@ import CryptoKit
             guard generation == run else { return }
             memos.removeAll { $0.id == memo.id }; _ = persist()
             archived.removeAll { $0.id == memo.id }
-        } catch { if generation == run { self.error = error.localizedDescription } }
+        } catch { if generation == run && !RequestFailure.isCancellation(error) && !Task.isCancelled { self.error = error.localizedDescription } }
     }
     func logout() {
         do { try Vault.clear() } catch { self.error = error.localizedDescription; return }
         _ = persist(); generation = UUID(); client = nil; account = nil
         memos = []; pending = []; draft = ""; draftPhotos = []; demo = false; loading = false; syncing = false; lastSync = nil
-        archived = []; imageCache.removeAllObjects()
+        archived = []; draftVisibility = nil; imageCache.removeAllObjects()
     }
     func startDemo() {
         generation = UUID(); demo = true; client = nil; pending = []; draft = ""; draftPhotos = []

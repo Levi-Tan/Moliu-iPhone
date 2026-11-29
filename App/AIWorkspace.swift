@@ -147,7 +147,7 @@ struct AIWorkspaceView: View {
                     }
                     ForEach(item.report.actions ?? [], id: \.self) { Text("• " + $0).font(.subheadline) }
                     Button(saved == item.id ? "已保存到 Memos" : "保存为私密记录", systemImage: "square.and.arrow.down") {
-                        Task { if await store.enqueue(item.report.markdown) { saved = item.id } }
+                        Task { if await store.enqueue(item.report.markdown, clearDraft: false) { saved = item.id } }
                     }.disabled(saved == item.id)
                     ShareLink(item: item.report.markdown) { Label("分享回顾", systemImage: "square.and.arrow.up") }
                 }

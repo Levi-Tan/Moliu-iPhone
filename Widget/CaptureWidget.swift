@@ -10,7 +10,10 @@ struct CaptureProvider: TimelineProvider {
 struct CaptureWidgetView: View {
     @Environment(\.widgetFamily) private var family
     var entry: CaptureEntry
-    private let accent = Color.indigo
+    @Environment(\.colorScheme) private var colorScheme
+    private var accent: Color {
+        colorScheme == .dark ? Color(red: 0.48, green: 0.73, blue: 0.60) : Color(red: 0.21, green: 0.48, blue: 0.36)
+    }
     var body: some View {
         Group {
             if family == .accessoryCircular {
