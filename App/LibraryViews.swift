@@ -59,6 +59,8 @@ struct TagsView: View {
 
 struct ReviewView: View {
     @EnvironmentObject private var store: MemoStore
+    var onTag: ((String) -> Void)? = nil
+    var onToast: ((String) -> Void)? = nil
     @State private var selection: Memo?
     @State private var selectedTag = ""
     var body: some View {
@@ -71,7 +73,7 @@ struct ReviewView: View {
                         Text("\(max(0, Calendar.current.dateComponents([.day], from: memo.date, to: Date()).day ?? 0)) 天前的想法").font(.caption).foregroundStyle(.secondary)
                         Spacer()
                     }.padding(.horizontal, 6)
-                    MemoCard(memo: memo)
+                    MemoCard(memo: memo, onTag: onTag, onToast: onToast)
                 } else {
                     ContentUnavailableView("没有可回顾的记录", systemImage: "clock")
                 }
@@ -80,7 +82,7 @@ struct ReviewView: View {
                 }.buttonStyle(.plain).foregroundStyle(Theme.green).background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 16)).disabled(scopedMemos.isEmpty)
                 if !anniversaryMemos.isEmpty {
                     Text("那年今日").font(.headline).padding(.top, 10)
-                    ForEach(anniversaryMemos) { memo in MemoCard(memo: memo) }
+                    ForEach(anniversaryMemos) { memo in MemoCard(memo: memo, onTag: onTag, onToast: onToast) }
                 }
             }.padding(.horizontal, Theme.pageInset).padding(.vertical, 12)
         }.background(Theme.background)

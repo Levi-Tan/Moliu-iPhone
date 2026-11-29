@@ -63,7 +63,8 @@ struct MemoCard: View {
                 }
             }
         }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 18)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.045), lineWidth: 0.6))
             .task {
                 #if DEBUG
                 if memo.name == "demo/fold" && ProcessInfo.processInfo.arguments.contains("--fold-check") {

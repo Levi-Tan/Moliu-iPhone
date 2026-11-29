@@ -16,9 +16,12 @@ struct HomeView: View {
     @State private var settings = false
     @State private var statsExpanded = false
     @StateObject private var motion = ComposerMotion()
+    @State private var composerHeight: CGFloat = 212
     @State private var dragOffset: CGFloat = 0
     @State private var toast: String?
     @State private var toastTask: Task<Void, Never>?
+
+    private let collapsedBarHeight: CGFloat = 54
 
     var body: some View {
         GeometryReader { geometry in
@@ -28,11 +31,11 @@ struct HomeView: View {
                     .accessibilityHidden(motion.mounted)
 
                 if motion.mounted {
-                    Color.black.opacity(motion.presented ? 0.42 : 0)
+                    Color.black.opacity(motion.presented ? 0.40 : 0)
                         .ignoresSafeArea()
                         .onTapGesture(perform: requestClose)
 
-                    floatingComposer
+                    morphingComposer
                         .padding(.horizontal, Theme.pageInset)
                         .padding(.bottom, motion.presented ? max(10, motion.keyboardHeight + 10) : 12)
                         .offset(y: max(0, dragOffset))
@@ -156,19 +159,40 @@ struct HomeView: View {
         }
     }
 
-    private var floatingComposer: some View {
-        ComposerView(initial: route.prefill, captureID: route.captureID, defaultSpace: selectedSpace, embedded: true,
-                     closeRequested: motion.closing, onClose: requestClose)
-            .frame(maxWidth: .infinity)
-            .frame(maxHeight: motion.presented ? nil : 56, alignment: .top)
-            .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-            )
-            .shadow(color: Color.black.opacity(motion.presented ? 0.18 : 0.05), radius: motion.presented ? 22 : 6, y: motion.presented ? 8 : 2)
-            .opacity(motion.presented ? 1 : 0.92)
+    /// Real height-interpolated morph from the 54pt capture bar to the measured composer card.
+    private var morphingComposer: some View {
+        let targetHeight = motion.presented ? max(composerHeight, 200) : collapsedBarHeight
+        return ZStack(alignment: .top) {
+            ComposerView(initial: route.prefill, captureID: route.captureID, defaultSpace: selectedSpace, embedded: true,
+                         closeRequested: motion.closing, onClose: requestClose)
+                .fixedSize(horizontal: false, vertical: true)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { if proxy.size.height > 120 { composerHeight = proxy.size.height } }
+                            .onChange(of: proxy.size.height) { _, h in
+                                if h > 120 {
+                                    withAnimation(.easeOut(duration: 0.2)) { composerHeight = h }
+                                }
+                            }
+                    }
+                }
+                .opacity(motion.presented ? 1 : 0)
+
+            captureBarLabel
+                .frame(height: collapsedBarHeight)
+                .opacity(motion.presented ? 0 : 1)
+                .allowsHitTesting(false)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: targetHeight, alignment: .top)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(motion.presented ? Color.primary.opacity(0.08) : Theme.green.opacity(0.14), lineWidth: 0.75)
+        )
+        .shadow(color: Color.black.opacity(motion.presented ? 0.18 : 0.05), radius: motion.presented ? 22 : 8, y: motion.presented ? 8 : 2)
     }
 
     private var page: some View {
@@ -190,8 +214,15 @@ struct HomeView: View {
                 }
 
                 if tab == 2 {
-                    ReviewView()
-                        .transition(.opacity.combined(with: .offset(y: 10)))
+                    ReviewView(
+                        onTag: { tag in
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+                                selectedTag = tag; selectedDate = nil; selectedSpace = nil; tab = 0
+                            }
+                        },
+                        onToast: showToast
+                    )
+                    .transition(.opacity.combined(with: .offset(y: 10)))
                 }
             }
             .animation(.spring(response: 0.30, dampingFraction: 0.90), value: tab)
@@ -254,64 +285,86 @@ struct HomeView: View {
     }
 
     private var memosTimeline: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
-                if searchVisible {
-                    pullSearchBar
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-                if !store.pending.isEmpty { pendingSection }
-                if selectedTag != nil || selectedDate != nil || selectedSpace != nil {
-                    HStack {
-                        if let spaceTitle = store.spaceTitle(for: selectedSpace) {
-                            Label(spaceTitle, systemImage: "square.stack.3d.up").font(.subheadline)
-                        }
-                        if let selectedTag { Text("# " + selectedTag).font(.subheadline) }
-                        Spacer()
-                        Text("\(filtered.count) 条").font(.caption).foregroundStyle(.secondary)
-                        Button {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
-                                selectedTag = nil; selectedDate = nil; selectedSpace = nil
+        VStack(spacing: 0) {
+            if searchVisible {
+                pullSearchBar
+                    .padding(.horizontal, Theme.pageInset)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    if !store.pending.isEmpty { pendingSection }
+                    if selectedTag != nil || selectedDate != nil || selectedSpace != nil || !search.isEmpty {
+                        HStack {
+                            if let spaceTitle = store.spaceTitle(for: selectedSpace) {
+                                Label(spaceTitle, systemImage: "square.stack.3d.up").font(.subheadline)
                             }
-                        } label: { Image(systemName: "xmark").frame(width: 32, height: 32) }
-                            .accessibilityLabel("清除筛选")
-                    }.foregroundStyle(Theme.green).padding(.horizontal, 4)
-                }
-                if statsExpanded { activityPanel }
-                if let selectedDate {
-                    Label(selectedDate.formatted(date: .complete, time: .omitted), systemImage: "calendar").font(.caption).foregroundStyle(Theme.green).padding(.horizontal, 4)
-                }
-                if store.loading && store.memos.isEmpty { ProgressView("正在读取记录…").frame(maxWidth: .infinity).padding(40) }
-                else if filtered.isEmpty {
-                    ContentUnavailableView(hasFilter ? "没有匹配的记录" : "还没有记录", systemImage: hasFilter ? "magnifyingglass" : "square.and.pencil")
-                }
-                ForEach(filtered) { memo in
-                    MemoCard(memo: memo,
-                             onTag: { selectedTag = $0; selectedDate = nil },
-                             onSpace: { space in
-                                 UISelectionFeedbackGenerator().selectionChanged()
-                                 withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
-                                     selectedSpace = space; selectedTag = nil; selectedDate = nil
-                                 }
-                             },
-                             onToast: showToast)
-                }
-            }.padding(.horizontal, Theme.pageInset).padding(.top, 12).padding(.bottom, 16)
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: TimelineOffsetKey.self, value: proxy.frame(in: .named("timelineScroll")).minY)
+                            if let selectedTag { Text("# " + selectedTag).font(.subheadline) }
+                            if !search.isEmpty { Text("搜索「\(search)」").font(.subheadline) }
+                            Spacer()
+                            Text("\(filtered.count) 条").font(.caption).foregroundStyle(.secondary)
+                            if selectedTag != nil || selectedDate != nil || selectedSpace != nil {
+                                Button {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
+                                        selectedTag = nil; selectedDate = nil; selectedSpace = nil
+                                    }
+                                } label: { Image(systemName: "xmark").frame(width: 32, height: 32) }
+                                    .accessibilityLabel("清除筛选")
+                            }
+                        }.foregroundStyle(Theme.green).padding(.horizontal, 4)
                     }
-                }
+                    if statsExpanded { activityPanel }
+                    if let selectedDate {
+                        Label(selectedDate.formatted(date: .complete, time: .omitted), systemImage: "calendar").font(.caption).foregroundStyle(Theme.green).padding(.horizontal, 4)
+                    }
+                    if store.loading && store.memos.isEmpty { ProgressView("正在读取记录…").frame(maxWidth: .infinity).padding(40) }
+                    else if filtered.isEmpty {
+                        VStack(spacing: 14) {
+                            ContentUnavailableView(
+                                hasFilter ? (selectedSpace != nil && search.isEmpty && selectedTag == nil ? "这个空间还没有记录" : "没有匹配的记录") : "还没有记录",
+                                systemImage: hasFilter ? (selectedSpace != nil && search.isEmpty && selectedTag == nil ? "square.stack.3d.up" : "magnifyingglass") : "square.and.pencil"
+                            )
+                            if let spaceTitle = store.spaceTitle(for: selectedSpace), search.isEmpty, selectedTag == nil {
+                                Button { route.compose = true } label: {
+                                    Label("在「\(spaceTitle)」中写第一条", systemImage: "plus")
+                                        .font(.subheadline.weight(.medium))
+                                        .padding(.horizontal, 16).padding(.vertical, 10)
+                                        .foregroundStyle(.white)
+                                        .background(Theme.green, in: Capsule())
+                                }.buttonStyle(.plain)
+                            }
+                        }.padding(.top, 20)
+                    }
+                    ForEach(filtered) { memo in
+                        MemoCard(memo: memo,
+                                 onTag: { selectedTag = $0; selectedDate = nil },
+                                 onSpace: { space in
+                                     UISelectionFeedbackGenerator().selectionChanged()
+                                     withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+                                         selectedSpace = space; selectedTag = nil; selectedDate = nil
+                                     }
+                                 },
+                                 onToast: showToast)
+                    }
+                }.padding(.horizontal, Theme.pageInset).padding(.top, 10).padding(.bottom, 16)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: TimelineOffsetKey.self, value: proxy.frame(in: .named("timelineScroll")).minY)
+                        }
+                    }
+            }
+            .modifier(PullSearchScrollModifier(searchVisible: $searchVisible, search: $search, searchFocused: searchFocused))
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable { await store.refresh() }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                captureBar
+                    .opacity(motion.mounted ? 0 : 1)
+                    .allowsHitTesting(!motion.mounted)
+            }
         }
-        .modifier(PullSearchScrollModifier(searchVisible: $searchVisible, search: $search, searchFocused: searchFocused))
-        .scrollDismissesKeyboard(.interactively)
         .background(Theme.background)
-        .refreshable { await store.refresh() }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            captureBar
-                .opacity(motion.mounted ? 0 : 1)
-                .allowsHitTesting(!motion.mounted)
-        }
     }
 
     private var pullSearchBar: some View {
@@ -372,19 +425,24 @@ struct HomeView: View {
         return "此刻，想记点什么？"
     }
 
+    private var captureBarLabel: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.green)
+            Text(capturePlaceholder)
+                .font(.subheadline).foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.horizontal, 18)
+    }
+
     private var captureBar: some View {
         Button { route.compose = true } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.green)
-                Text(capturePlaceholder)
-                    .font(.subheadline).foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding(.horizontal, 18).padding(.vertical, 16)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.green.opacity(0.14), lineWidth: 0.75))
-            .shadow(color: Color.black.opacity(0.05), radius: 8, y: 2)
-            .padding(.horizontal, Theme.pageInset).padding(.top, 10).padding(.bottom, 12)
+            captureBarLabel
+                .frame(height: collapsedBarHeight)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.green.opacity(0.14), lineWidth: 0.75))
+                .shadow(color: Color.black.opacity(0.05), radius: 8, y: 2)
+                .padding(.horizontal, Theme.pageInset).padding(.top, 10).padding(.bottom, 12)
         }
         .buttonStyle(.plain)
         .background(
@@ -419,9 +477,9 @@ private struct PullSearchScrollModifier: ViewModifier {
             content.onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top
             } action: { _, offset in
-                if offset < -10 && !searchVisible {
+                if offset < -8 && !searchVisible {
                     withAnimation(.easeOut(duration: 0.2)) { searchVisible = true }
-                } else if offset > 36 && searchVisible && search.isEmpty && !searchFocused {
+                } else if offset > 40 && searchVisible && search.isEmpty && !searchFocused {
                     withAnimation(.easeOut(duration: 0.2)) { searchVisible = false }
                 }
             }
@@ -429,9 +487,9 @@ private struct PullSearchScrollModifier: ViewModifier {
             content
                 .coordinateSpace(name: "timelineScroll")
                 .onPreferenceChange(TimelineOffsetKey.self) { minY in
-                    if minY > 14 && !searchVisible {
+                    if minY > 12 && !searchVisible {
                         withAnimation(.easeOut(duration: 0.2)) { searchVisible = true }
-                    } else if minY < -36 && searchVisible && search.isEmpty && !searchFocused {
+                    } else if minY < -40 && searchVisible && search.isEmpty && !searchFocused {
                         withAnimation(.easeOut(duration: 0.2)) { searchVisible = false }
                     }
                 }
