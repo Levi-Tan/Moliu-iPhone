@@ -11,7 +11,7 @@ import UIKit
     private var transition = UUID()
     private var completionTask: Task<Void, Never>?
 
-    private static let expandAnimation = Animation.easeOut(duration: 0.20)
+    private static let expandAnimation = Animation.easeOut(duration: 0.17)
 
     func open() {
         completionTask?.cancel()

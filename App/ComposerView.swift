@@ -10,6 +10,7 @@ struct ComposerView: View {
     var captureID: UUID? = nil
     var defaultSpace: String? = nil
     var embedded = false
+    var fullScreen = false
     var closeRequested = false
     var onClose: (() -> Void)? = nil
     @State private var text = ""
@@ -105,7 +106,11 @@ struct ComposerView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             if embedded { embeddedMetaBar } else { header }
-            editor.frame(height: embedded ? 124 : nil)
+            if embedded && !fullScreen {
+                editor.frame(height: 124)
+            } else {
+                editor.frame(minHeight: 124, maxHeight: .infinity)
+            }
             if let saveError {
                 Text(saveError).font(.caption).foregroundStyle(.red).padding(.horizontal, embedded ? 18 : 26).padding(.vertical, 6)
             }
@@ -347,7 +352,7 @@ struct ComposerView: View {
         focusTask?.cancel()
         focusTask = Task { @MainActor in
             if embedded {
-                try? await Task.sleep(for: .milliseconds(180))
+                try? await Task.sleep(for: .milliseconds(105))
             } else {
                 await Task.yield()
             }

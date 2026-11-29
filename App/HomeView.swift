@@ -28,6 +28,7 @@ struct HomeView: View {
     @State private var statsExpanded = false
     @StateObject private var motion = ComposerMotion()
     @State private var composerHeight: CGFloat = 212
+    @State private var composerFullScreen = false
     @State private var dragOffset: CGFloat = 0
     @State private var toast: String?
     @State private var toastTask: Task<Void, Never>?
@@ -46,21 +47,37 @@ struct HomeView: View {
                         .ignoresSafeArea()
                         .onTapGesture(perform: requestClose)
 
-                    morphingComposer
-                        .padding(.horizontal, Theme.pageInset)
-                        .padding(.bottom, motion.presented ? max(10, motion.keyboardHeight + 10) : 12)
-                        .offset(y: max(0, dragOffset))
+                    morphingComposer(containerHeight: geometry.size.height)
+                        .padding(.horizontal, composerFullScreen ? 0 : Theme.pageInset)
+                        .padding(.bottom, motion.presented ? (composerFullScreen ? motion.keyboardHeight : max(10, motion.keyboardHeight + 10)) : 12)
+                        .offset(y: dragOffset)
                         .gesture(
                             DragGesture(minimumDistance: 12)
                                 .onChanged { value in
                                     if value.translation.height > 0 {
                                         dragOffset = value.translation.height
+                                    } else if !composerFullScreen {
+                                        dragOffset = max(-42, value.translation.height * 0.35)
                                     }
                                 }
                                 .onEnded { value in
-                                    if value.translation.height > 56 || value.predictedEndTranslation.height > 120 {
-                                        dragOffset = 0
-                                        requestClose()
+                                    if !composerFullScreen && (value.translation.height < -48 || value.predictedEndTranslation.height < -100) {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                                            dragOffset = 0
+                                            composerFullScreen = true
+                                        }
+                                    } else if value.translation.height > 56 || value.predictedEndTranslation.height > 120 {
+                                        if composerFullScreen {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                                                dragOffset = 0
+                                                composerFullScreen = false
+                                            }
+                                        } else {
+                                            dragOffset = 0
+                                            requestClose()
+                                        }
                                     } else {
                                         withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
                                             dragOffset = 0
@@ -109,6 +126,7 @@ struct HomeView: View {
             if !mounted {
                 route.prefill = ""
                 dragOffset = 0
+                composerFullScreen = false
             }
         }
         .onChange(of: statsExpanded) { _, expanded in
@@ -189,18 +207,21 @@ struct HomeView: View {
         }
     }
 
-    /// Clean bottom-anchored box expansion before the keyboard rises; no scale distortion.
-    private var morphingComposer: some View {
-        ZStack(alignment: .top) {
+    /// Clean bottom-anchored box expansion before the keyboard rises; pull grabber up for full-screen editing.
+    private func morphingComposer(containerHeight: CGFloat) -> some View {
+        let fullHeight = max(280, containerHeight - motion.keyboardHeight)
+        let expandedHeight = composerFullScreen ? fullHeight : max(composerHeight, 232)
+        let cornerRadius: CGFloat = composerFullScreen ? 16 : 20
+        return ZStack(alignment: .top) {
             ComposerView(initial: route.prefill, captureID: route.captureID, defaultSpace: spaceScope.spaceName, embedded: true,
-                         closeRequested: motion.closing, onClose: requestClose)
-                .fixedSize(horizontal: false, vertical: true)
+                         fullScreen: composerFullScreen, closeRequested: motion.closing, onClose: requestClose)
+                .fixedSize(horizontal: false, vertical: !composerFullScreen)
                 .background {
                     GeometryReader { proxy in
                         Color.clear
-                            .onAppear { if proxy.size.height > 120 { composerHeight = proxy.size.height } }
+                            .onAppear { if !composerFullScreen && proxy.size.height > 120 { composerHeight = proxy.size.height } }
                             .onChange(of: proxy.size.height) { _, h in
-                                if h > 120 && motion.presented {
+                                if !composerFullScreen && h > 120 && motion.presented {
                                     withAnimation(.easeOut(duration: 0.18)) { composerHeight = h }
                                 }
                             }
@@ -214,11 +235,11 @@ struct HomeView: View {
                 .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: motion.presented ? max(composerHeight, 232) : collapsedBarHeight, alignment: .top)
+        .frame(height: motion.presented ? expandedHeight : collapsedBarHeight, alignment: .top)
         .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(motion.presented ? Color.primary.opacity(0.08) : Theme.green.opacity(0.14), lineWidth: 0.75)
         )
         .shadow(color: Color.black.opacity(motion.presented ? 0.16 : 0.05), radius: motion.presented ? 20 : 8, y: motion.presented ? 8 : 2)
