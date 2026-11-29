@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 
 /// Drives the bottom floating composer card expanding directly from the capture bar
-/// and shrinking back in sync with keyboard dismissal.
+/// and moving on the exact same spring curve as the iOS keyboard so the keyboard
+/// never overtakes or clips the card.
 @MainActor final class ComposerMotion: ObservableObject {
     @Published private(set) var mounted = false
     @Published private(set) var presented = false
@@ -12,6 +13,9 @@ import UIKit
     private var transition = UUID()
     private var completionTask: Task<Void, Never>?
 
+    /// Matches UIKit's private keyboard curve (rawValue 7) closely so open & close stay locked.
+    private static let keyboardSpring = Animation.interpolatingSpring(mass: 3, stiffness: 1000, damping: 500)
+
     func open() {
         completionTask?.cancel()
         transition = UUID()
@@ -20,14 +24,15 @@ import UIKit
         if !mounted {
             presented = false
             mounted = true
+            // Fallback for hardware keyboard when keyboardWillChangeFrame will not fire.
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.transition == current, !self.closing else { return }
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                guard let self, self.transition == current, !self.closing, !self.presented else { return }
+                withAnimation(Self.keyboardSpring) {
                     self.presented = true
                 }
             }
         } else {
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+            withAnimation(Self.keyboardSpring) {
                 presented = true
             }
         }
@@ -38,11 +43,10 @@ import UIKit
         closing = true
         // A connected hardware keyboard, or an already dismissed software keyboard.
         if keyboardHeight < 1 {
-            let animation = Animation.easeInOut(duration: 0.24)
-            finishClosing(animation: animation)
+            finishClosing(animation: Self.keyboardSpring)
             let current = transition
             completionTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(250))
+                try? await Task.sleep(for: .milliseconds(260))
                 guard !Task.isCancelled, let self, self.transition == current else { return }
                 self.keyboardHidden()
             }
@@ -59,12 +63,13 @@ import UIKit
         let reportedDuration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? lastKeyboardDuration
         if reportedDuration > 0 { lastKeyboardDuration = reportedDuration }
         let duration = closing && reportedDuration == 0 ? lastKeyboardDuration : reportedDuration
-        let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? 0
+        let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? 7
         let animation = Self.animation(duration: duration, curve: curve)
         if closing && height < 1 {
             finishClosing(animation: animation)
         } else {
             withAnimation(animation) {
+                if !closing { presented = true }
                 keyboardHeight = height
             }
         }
@@ -86,12 +91,13 @@ import UIKit
     }
 
     private static func animation(duration: TimeInterval, curve: Int) -> Animation {
+        if curve == 7 { return keyboardSpring }
         let d = max(0.18, duration)
         switch curve {
         case 1: return .easeIn(duration: d)
         case 2: return .easeOut(duration: d)
         case 3: return .linear(duration: d)
-        default: return .easeInOut(duration: d)
+        default: return keyboardSpring
         }
     }
 }

@@ -253,7 +253,17 @@ struct ComposerView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: visibilitySymbol).frame(width: 24, height: 28)
+                    if visibility == "PUBLIC" {
+                        HStack(spacing: 4) {
+                            Image(systemName: "globe").font(.system(size: 12, weight: .semibold))
+                            Text("公开").font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Color.orange, in: Capsule())
+                    } else {
+                        Image(systemName: visibilitySymbol).frame(width: 24, height: 28)
+                    }
                 }.disabled(busy).accessibilityLabel("设置可见性")
                 if !store.spaces.isEmpty {
                     Menu {
@@ -286,6 +296,7 @@ struct ComposerView: View {
                 }
             }
             Menu {
+                Button("插入列表", systemImage: "list.bullet") { insert("\n- ") }
                 Button("插入待办", systemImage: "checklist") { insert("\n- [ ] ") }
                 Button("插入引用", systemImage: "text.quote") { insert("\n> ") }
                 Button("AI 建议标签", systemImage: "sparkles", action: requestSuggestions)
@@ -293,6 +304,10 @@ struct ComposerView: View {
             } label: { Image(systemName: "ellipsis").frame(width: 25, height: 28) }.disabled(busy).accessibilityLabel("更多编辑工具")
             Spacer(minLength: 4)
             if embedded {
+                if !text.isEmpty {
+                    Text("\(text.count)")
+                        .font(.caption2).monospacedDigit().foregroundStyle(.tertiary)
+                }
                 Button(action: save) {
                     Group {
                         if busy { ProgressView().tint(.white) }

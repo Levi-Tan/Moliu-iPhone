@@ -5,6 +5,8 @@ struct MemoCard: View {
     @EnvironmentObject private var store: MemoStore
     var memo: Memo
     var onTag: ((String) -> Void)?
+    var onSpace: ((String) -> Void)? = nil
+    var onToast: ((String) -> Void)? = nil
     @State private var editing = false
     @State private var confirmDelete = false
     @State private var expanded = false
@@ -16,17 +18,28 @@ struct MemoCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Label(visibilityLabel, systemImage: visibilitySymbol)
-                    .lineLimit(1).layoutPriority(1)
-                if let spaceTitle = store.spaceTitle(for: memo.space) {
-                    Label(spaceTitle, systemImage: "square.stack.3d.up")
-                        .lineLimit(1)
-                        .foregroundStyle(Theme.green)
+                if memo.visibility == "PUBLIC" {
+                    Label("公开", systemImage: "globe")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7).padding(.vertical, 2.5)
+                        .background(Color.orange, in: Capsule())
+                        .lineLimit(1).layoutPriority(2)
+                } else {
+                    Label(visibilityLabel, systemImage: visibilitySymbol)
+                        .lineLimit(1).layoutPriority(1)
+                }
+                if let space = memo.space, let spaceTitle = store.spaceTitle(for: space) {
+                    Button { onSpace?(space) } label: {
+                        Label(spaceTitle, systemImage: "square.stack.3d.up")
+                            .lineLimit(1)
+                            .foregroundStyle(Theme.green)
+                    }.buttonStyle(.plain)
                 }
                 if memo.pinned == true { Image(systemName: "pin.fill").foregroundStyle(Theme.green).accessibilityLabel("已置顶") }
                 if memo.state == "ARCHIVED" { Image(systemName: "archivebox").accessibilityLabel("已归档") }
                 Spacer(minLength: 4)
-                Text(memo.date, format: .dateTime.month().day().hour().minute()).lineLimit(1).minimumScaleFactor(0.85)
+                Text(formattedDate).lineLimit(1).minimumScaleFactor(0.85)
                 if busy { ProgressView().controlSize(.mini) }
                 actions
             }.font(.caption2).foregroundStyle(.secondary)
@@ -122,8 +135,16 @@ struct MemoCard: View {
                         }
                         .opacity(0).accessibilityHidden(true).allowsHitTesting(false)
                 }
+                .overlay(alignment: .bottom) {
+                    if isTruncated && !expanded {
+                        LinearGradient(colors: [Theme.card.opacity(0), Theme.card.opacity(0.92)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 22)
+                            .allowsHitTesting(false)
+                    }
+                }
             if expanded || isTruncated {
                 Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     withAnimation(.easeInOut(duration: 0.22)) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 4) {
@@ -157,11 +178,23 @@ struct MemoCard: View {
                 }
             }
             ShareLink(item: memo.content) { Label("分享文字", systemImage: "square.and.arrow.up") }
-            Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = memo.content }
+            Button("复制", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = memo.content
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                onToast?("已复制")
+            }
             Divider()
             Button("删除", systemImage: "trash", role: .destructive) { confirmDelete = true }
         } label: { Image(systemName: "ellipsis").font(.system(size: 16)).frame(width: 36, height: 28).contentShape(Rectangle().inset(by: -8)) }
             .accessibilityLabel("记录操作").disabled(busy)
+    }
+
+    private var formattedDate: String {
+        let sameYear = Calendar.current.isDate(memo.date, equalTo: Date(), toGranularity: .year)
+        if sameYear {
+            return memo.date.formatted(.dateTime.month().day().hour().minute())
+        }
+        return memo.date.formatted(.dateTime.year().month().day().hour().minute())
     }
 
     private var visibilityLabel: String {

@@ -17,6 +17,8 @@ struct HomeView: View {
     @State private var statsExpanded = false
     @StateObject private var motion = ComposerMotion()
     @State private var dragOffset: CGFloat = 0
+    @State private var toast: String?
+    @State private var toastTask: Task<Void, Never>?
 
     var body: some View {
         GeometryReader { geometry in
@@ -52,6 +54,17 @@ struct HomeView: View {
                                     }
                                 }
                         )
+                }
+
+                if let toast {
+                    Text(toast)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(Color.black.opacity(0.78), in: Capsule())
+                        .padding(.bottom, 86)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .allowsHitTesting(false)
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -107,14 +120,26 @@ struct HomeView: View {
     }
 
     private func switchTab(_ next: Int) {
+        UISelectionFeedbackGenerator().selectionChanged()
         withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
             tab = next
+        }
+    }
+
+    private func showToast(_ message: String) {
+        toastTask?.cancel()
+        withAnimation(.easeOut(duration: 0.2)) { toast = message }
+        toastTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: 0.2)) { toast = nil }
         }
     }
 
     private func openEditor() {
         if tab != 0 { switchTab(0) }
         settings = false; searchFocused = false
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         motion.open()
     }
 
@@ -142,8 +167,8 @@ struct HomeView: View {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
             )
-            .shadow(color: Color.black.opacity(motion.presented ? 0.18 : 0.04), radius: motion.presented ? 22 : 4, y: motion.presented ? 8 : 2)
-            .opacity(motion.presented ? 1 : 0.01)
+            .shadow(color: Color.black.opacity(motion.presented ? 0.18 : 0.05), radius: motion.presented ? 22 : 6, y: motion.presented ? 8 : 2)
+            .opacity(motion.presented ? 1 : 0.92)
     }
 
     private var page: some View {
@@ -260,7 +285,17 @@ struct HomeView: View {
                 else if filtered.isEmpty {
                     ContentUnavailableView(hasFilter ? "没有匹配的记录" : "还没有记录", systemImage: hasFilter ? "magnifyingglass" : "square.and.pencil")
                 }
-                ForEach(filtered) { memo in MemoCard(memo: memo, onTag: { selectedTag = $0; selectedDate = nil }) }
+                ForEach(filtered) { memo in
+                    MemoCard(memo: memo,
+                             onTag: { selectedTag = $0; selectedDate = nil },
+                             onSpace: { space in
+                                 UISelectionFeedbackGenerator().selectionChanged()
+                                 withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+                                     selectedSpace = space; selectedTag = nil; selectedDate = nil
+                                 }
+                             },
+                             onToast: showToast)
+                }
             }.padding(.horizontal, Theme.pageInset).padding(.top, 12).padding(.bottom, 16)
                 .background {
                     GeometryReader { proxy in
