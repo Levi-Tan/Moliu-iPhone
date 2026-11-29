@@ -195,7 +195,7 @@ struct ComposerView: View {
                         .font(.caption).padding(9).background(Theme.green.opacity(0.08), in: Capsule())
                 }
                 if store.tags.isEmpty {
-                    Text("输入 #标签，使用 / 连接层级。").font(.caption).foregroundStyle(.secondary)
+                    Text("暂无标签").font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(.horizontal, 24)
         }.padding(.bottom, 12).disabled(busy)
@@ -210,7 +210,6 @@ struct ComposerView: View {
             } else if availableSuggestedTags.isEmpty {
                 Text("没有新的标签建议。").font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("点击标签添加到正文").font(.caption).foregroundStyle(.secondary)
                 FlowLayout(spacing: 7) {
                     ForEach(availableSuggestedTags, id: \.self) { tag in
                         Button("#" + tag) { insert("#" + tag + " ") }

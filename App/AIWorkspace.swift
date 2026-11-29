@@ -107,13 +107,11 @@ struct AIWorkspaceView: View {
         List {
             Section {
                 Toggle("启用墨流 AI", isOn: $ai.preferences.enabled).onChange(of: ai.preferences.enabled) { _, _ in ai.savePreferences() }
-                Text("复用 Memos 网页端配置的文本生成服务。点击生成时，将向该服务发送最近最多 30 条记录。") .font(.caption).foregroundStyle(.secondary)
             }
             if ai.preferences.enabled {
                 Section("回顾与通知") {
-                    Toggle("偶尔自动回顾", isOn: $ai.preferences.automatic).onChange(of: ai.preferences.automatic) { _, _ in ai.savePreferences() }
+                    Toggle("同步时自动回顾", isOn: $ai.preferences.automatic).onChange(of: ai.preferences.automatic) { _, _ in ai.savePreferences() }
                     Toggle("完成后通知我", isOn: Binding(get: { ai.preferences.notifications }, set: { value in Task { await ai.setNotifications(value, knownMemos: store.memos) } }))
-                    Text("自动回顾只在你使用 App 且同步完成时触发，最多每天一次。通知只提示结果已就绪，不显示笔记正文。iOS 不保证 App 关闭后的后台运行。") .font(.caption).foregroundStyle(.secondary)
                     Button { Task { await ai.generate(store: store) } } label: {
                         HStack { Label(ai.running ? "正在生成回顾…" : "现在生成回顾", systemImage: "sparkles"); Spacer(); if ai.running { ProgressView() } }
                     }.disabled(ai.running || store.demo || store.memos.isEmpty)
@@ -137,7 +135,6 @@ struct AIWorkspaceView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Label(conflict.title, systemImage: "arrow.triangle.branch").font(.headline)
                             Text(conflict.detail).font(.subheadline)
-                            Text("可能的矛盾 · 需要结合原文复核").font(.caption).foregroundStyle(.secondary)
                             ForEach(conflict.memoNames ?? [], id: \.self) { name in
                                 if let memo = store.memos.first(where: { $0.name == name }) {
                                     NavigationLink { ScrollView { MemoCard(memo: memo).padding() }.background(Theme.background) } label: { Text(memo.content).font(.caption).lineLimit(2) }

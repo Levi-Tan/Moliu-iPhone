@@ -8,11 +8,6 @@ struct TagsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("使用 #标签 归类记录，/ 表示子标签。") .font(.subheadline).foregroundStyle(.secondary)
-                    }.padding(.vertical, 10).listRowBackground(Color.clear)
-                }
                 Section("\(store.tags.count) 个标签") {
                     ForEach(store.tags.filter { search.isEmpty || $0.0.localizedCaseInsensitiveContains(search) }, id: \.0) { tag in
                         Button { select(tag.0) } label: {
@@ -25,9 +20,9 @@ struct TagsView: View {
                             }.padding(.vertical, 7)
                         }
                     }
-                    if store.tags.isEmpty { Text("写下第一条带 #标签 的记录吧。").foregroundStyle(.secondary) }
+                    if store.tags.isEmpty { Text("暂无标签").foregroundStyle(.secondary) }
                 }
-            }.navigationTitle("标签").searchable(text: $search, prompt: "查找标签")
+            }.navigationTitle("标签").navigationBarTitleDisplayMode(.inline).searchable(text: $search, prompt: "查找标签")
         }
     }
 }
@@ -39,11 +34,7 @@ struct ReviewView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("随机回顾").font(.title2.weight(.semibold))
-                        Text("按标签重新阅读以前的记录。") .font(.subheadline).foregroundStyle(.secondary)
-                    }.padding(.horizontal, 6).padding(.top, 20)
+                VStack(alignment: .leading, spacing: 14) {
                     scopePicker
                     if let memo = selection {
                         HStack {
@@ -53,7 +44,7 @@ struct ReviewView: View {
                         }.padding(.horizontal, 6)
                         MemoCard(memo: memo)
                     } else {
-                        ContentUnavailableView("还没有可回顾的记录", systemImage: "clock", description: Text(selectedTag.isEmpty ? "从今天开始，为未来留下线索。" : "这个标签下还没有记录，试试其他标签。"))
+                        ContentUnavailableView("没有可回顾的记录", systemImage: "clock")
                     }
                     Button { choose() } label: {
                         Label("再遇见一条", systemImage: "shuffle").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).padding(16)
@@ -63,7 +54,7 @@ struct ReviewView: View {
                         ForEach(anniversaryMemos) { memo in MemoCard(memo: memo) }
                     }
                 }.padding(20)
-            }.background(Theme.background).navigationTitle("回顾")
+            }.background(Theme.background).navigationTitle("回顾").navigationBarTitleDisplayMode(.inline)
                 .onAppear { if selection == nil { choose() } }
                 .onChange(of: selectedTag) { _, _ in choose() }
                 .onChange(of: store.memos) { _, _ in
@@ -87,8 +78,6 @@ struct ReviewView: View {
                     }
                 }.pickerStyle(.menu).tint(Theme.green).lineLimit(1)
             }
-            Text(selectedTag.isEmpty ? "从全部 \(scopedMemos.count) 条记录中随机回顾" : "包含该标签及子标签，共 \(scopedMemos.count) 条记录")
-                .font(.caption).foregroundStyle(.secondary)
         }.padding(16).background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
     }
     private var scopedMemos: [Memo] {
@@ -150,34 +139,21 @@ struct SettingsView: View {
                     Button("立即同步", systemImage: "arrow.triangle.2.circlepath") { Task { await store.refresh() } }.disabled(store.loading || store.syncing || store.demo)
                     Button("导出文字备份", systemImage: "square.and.arrow.up") { exporting = true }
                 }
-                Section("收集选中文字") {
-                    Text("在快捷指令中新建：获取剪贴板 → 收集文字到墨流，将“剪贴板”传入文字参数。再到设置 → 辅助功能 → 触控 → 轻点背面，选中这条快捷指令。")
-                        .font(.subheadline)
-                    Text("之后在任意支持复制的 App 里，选中文字并复制，轻点背面即可打开墨流确认保存。也可把文字直接传给快捷指令；编辑器提供系统粘贴按钮。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text("iOS 不允许普通 App 给其他 App 的“复制”菜单统一添加按钮。墨流不会在后台读取剪贴板。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Section("更快地记一条") {
-                    Label("桌面 / 锁屏小组件：墨流 · 记一条", systemImage: "square.grid.2x2")
-                    Label("快捷指令：搜索「记录一个想法」", systemImage: "command")
-                    Label("操作按钮 / 轻点背面：运行该快捷指令", systemImage: "iphone.gen3.radiowaves.left.and.right")
-                    Text("新记录跟随网页端的默认可见性，可在编辑器修改。离线时保留最近同步的默认值。") .font(.caption).foregroundStyle(.secondary)
+                Section {
+                    NavigationLink { AboutView() } label: { Label("关于墨流", systemImage: "info.circle") }
                 }
                 Section {
                     Button(store.demo ? "结束体验，连接 Memos" : "退出登录", role: .destructive) { logout = true }
-                } footer: {
-                    Text("墨流 · 开源 Memos 客户端")
                 }
-            }.navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
+            }.tint(Theme.green).navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-                .confirmationDialog("退出后，本机草稿和待同步记录会保留，重新登录同一账号后可继续。", isPresented: $logout, titleVisibility: .visible) {
+                .confirmationDialog("退出登录？", isPresented: $logout, titleVisibility: .visible) {
                     Button("退出登录", role: .destructive) { store.logout(); dismiss() }
                 }
                 .fileExporter(isPresented: $exporting, document: MarkdownExport(text: exportText), contentType: .plainText, defaultFilename: "墨流备份-\(Date().formatted(.iso8601.year().month().day().dateSeparator(.dash)))") { result in
                     if case .failure(let error) = result { store.error = error.localizedDescription }
                 }
-        }
+        }.tint(Theme.green)
     }
     private var exportText: String {
         let saved = store.memos.map { "## \($0.date.formatted(date: .complete, time: .shortened))\n\n\($0.content)" }

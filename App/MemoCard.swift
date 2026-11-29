@@ -10,40 +10,31 @@ struct MemoCard: View {
     @State private var expanded = false
     @State private var busy = false
     @State private var details = false
+    @State private var renderedTextHeight: CGFloat = 0
+    @State private var fullTextHeight: CGFloat = 0
+    @State private var collapsedTextHeight: CGFloat = 0
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 6) {
-                Text(memo.date, format: .dateTime.month().day().hour().minute())
-                if memo.pinned == true { Image(systemName: "pin.fill").foregroundStyle(Theme.green) }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label(visibilityLabel, systemImage: visibilitySymbol)
+                    .lineLimit(1).layoutPriority(1)
+                if memo.pinned == true { Image(systemName: "pin.fill").foregroundStyle(Theme.green).accessibilityLabel("已置顶") }
                 if memo.state == "ARCHIVED" { Image(systemName: "archivebox").accessibilityLabel("已归档") }
-                Spacer()
+                Spacer(minLength: 4)
+                Text(memo.date, format: .dateTime.month().day().hour().minute()).lineLimit(1).minimumScaleFactor(0.85)
                 if busy { ProgressView().controlSize(.mini) }
-                Menu {
-                    Button("查看相关记录", systemImage: "point.3.connected.trianglepath.dotted") { details = true }
-                    Button("编辑", systemImage: "pencil") { editing = true }
-                    Button(memo.pinned == true ? "取消置顶" : "置顶", systemImage: "pin") {
-                        busy = true
-                        Task { _ = await store.update(memo, pinned: !(memo.pinned ?? false)); busy = false }
-                    }
-                    Button(memo.state == "ARCHIVED" ? "恢复记录" : "归档", systemImage: memo.state == "ARCHIVED" ? "arrow.uturn.backward" : "archivebox") {
-                        busy = true
-                        Task {
-                            _ = await store.update(memo, state: memo.state == "ARCHIVED" ? "NORMAL" : "ARCHIVED")
-                            busy = false
-                        }
-                    }
-                    ShareLink(item: memo.content) { Label("分享文字", systemImage: "square.and.arrow.up") }
-                    Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = memo.content }
-                    Divider()
-                    Button("删除", systemImage: "trash", role: .destructive) { confirmDelete = true }
-                } label: { Image(systemName: "ellipsis").frame(width: 30, height: 24).contentShape(Rectangle()) }
-                    .accessibilityLabel("记录操作").disabled(busy)
+                actions
             }.font(.caption2).foregroundStyle(.secondary)
-            Text(markdown).font(.system(size: 16)).lineSpacing(6)
-                .lineLimit(expanded ? nil : 14).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-            if memo.content.count > 450 {
-                Button(expanded ? "收起" : "展开全文") { withAnimation { expanded.toggle() } }.font(.caption).foregroundStyle(Theme.green)
+            if !memo.extractedTags.isEmpty {
+                FlowLayout(spacing: 7) {
+                    ForEach(memo.extractedTags, id: \.self) { tag in
+                        Button { onTag?(tag) } label: {
+                            Text("# " + tag).font(.caption).foregroundStyle(Theme.green).padding(.vertical, 2).padding(.trailing, 7)
+                        }.buttonStyle(.plain)
+                    }
+                }
             }
+            if !markdown.characters.isEmpty { memoText }
             if let attachments = memo.attachments, !attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -53,24 +44,109 @@ struct MemoCard: View {
                     }
                 }
             }
-            if !memo.extractedTags.isEmpty {
-                FlowLayout(spacing: 7) {
-                    ForEach(memo.extractedTags, id: \.self) { tag in
-                        Button { onTag?(tag) } label: {
-                            Text("# " + tag).font(.caption).foregroundStyle(Theme.green).padding(.vertical, 3).padding(.trailing, 7)
-                        }.buttonStyle(.plain)
+        }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 18)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
+            .task {
+                #if DEBUG
+                if memo.name == "demo/fold" && ProcessInfo.processInfo.arguments.contains("--fold-check") {
+                    for _ in 0..<100 {
+                        if collapsedTextHeight > 0 && fullTextHeight > collapsedTextHeight + 1 { break }
+                        try? await Task.sleep(for: .milliseconds(30))
                     }
+                    precondition(fullTextHeight > collapsedTextHeight + 1, "Long memo must expose expansion")
+                    let shortHeight = collapsedTextHeight
+                    withAnimation(.easeInOut(duration: 0.2)) { expanded = true }
+                    for _ in 0..<100 {
+                        if renderedTextHeight > shortHeight + 1 { break }
+                        try? await Task.sleep(for: .milliseconds(30))
+                    }
+                    precondition(renderedTextHeight > shortHeight + 1, "Expansion must reveal full text")
+                    withAnimation(.easeInOut(duration: 0.2)) { expanded = false }
+                    for _ in 0..<100 {
+                        if abs(renderedTextHeight - shortHeight) < 1 { break }
+                        try? await Task.sleep(for: .milliseconds(30))
+                    }
+                    precondition(abs(renderedTextHeight - shortHeight) < 1, "Collapse must restore six-line height")
+                    print("PASS: measured long memo expands and returns to its collapsed height"); fflush(stdout)
                 }
+                #endif
             }
-            if memo.visibility != nil && memo.visibility != "PRIVATE" {
-                Label(memo.visibility == "PUBLIC" ? "公开记录" : "非私密记录", systemImage: "globe").font(.caption2).foregroundStyle(.secondary)
-            }
-        }.padding(22).background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
             .sheet(isPresented: $editing) { ComposerView(memo: memo) }
             .sheet(isPresented: $details) { RelatedMemosView(memoID: memo.id) }
-            .confirmationDialog("删除这条记录？此操作会同步到 Memos。", isPresented: $confirmDelete, titleVisibility: .visible) {
+            .confirmationDialog("删除这条记录？", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("删除记录", role: .destructive) { Task { await store.delete(memo) } }
             }
+    }
+    private var bodyText: Text {
+        Text(markdown).font(.system(size: 16))
+    }
+    private var memoText: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            bodyText.lineSpacing(5).lineLimit(expanded ? nil : 6)
+                .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                .background {
+                    GeometryReader { size in
+                        Color.clear.onAppear { renderedTextHeight = size.size.height; if !expanded { collapsedTextHeight = size.size.height } }
+                            .onChange(of: size.size.height) { _, height in renderedTextHeight = height; if !expanded { collapsedTextHeight = height } }
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    bodyText.lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background { GeometryReader { size in Color.clear.preference(key: FullMemoHeightKey.self, value: size.size.height) } }
+                        .hidden().accessibilityHidden(true).allowsHitTesting(false)
+                }
+                .onPreferenceChange(FullMemoHeightKey.self) { fullTextHeight = $0 }
+            if expanded || (collapsedTextHeight > 0 && fullTextHeight > collapsedTextHeight + 1) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 4) { Text(expanded ? "收起" : "展开全文"); Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold)) }
+                        .font(.caption.weight(.medium)).padding(.vertical, 6).contentShape(Rectangle())
+                }.foregroundStyle(Theme.green).buttonStyle(.plain)
+                    .accessibilityLabel(expanded ? "收起正文" : "展开完整正文")
+            }
+        }.onChange(of: memo.content) { _, _ in expanded = false; collapsedTextHeight = 0; fullTextHeight = 0 }
+    }
+    private var actions: some View {
+        Menu {
+            Button("查看相关记录", systemImage: "point.3.connected.trianglepath.dotted") { details = true }
+            Button("编辑", systemImage: "pencil") { editing = true }
+            Button(memo.pinned == true ? "取消置顶" : "置顶", systemImage: "pin") {
+                busy = true
+                Task { _ = await store.update(memo, pinned: !(memo.pinned ?? false)); busy = false }
+            }
+            Button(memo.state == "ARCHIVED" ? "恢复记录" : "归档", systemImage: memo.state == "ARCHIVED" ? "arrow.uturn.backward" : "archivebox") {
+                busy = true
+                Task {
+                    _ = await store.update(memo, state: memo.state == "ARCHIVED" ? "NORMAL" : "ARCHIVED")
+                    busy = false
+                }
+            }
+            ShareLink(item: memo.content) { Label("分享文字", systemImage: "square.and.arrow.up") }
+            Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = memo.content }
+            Divider()
+            Button("删除", systemImage: "trash", role: .destructive) { confirmDelete = true }
+        } label: { Image(systemName: "ellipsis").font(.system(size: 16)).frame(width: 36, height: 28).contentShape(Rectangle().inset(by: -8)) }
+            .accessibilityLabel("记录操作").disabled(busy)
+    }
+
+    private var visibilityLabel: String {
+        switch memo.visibility {
+        case "PRIVATE": return "仅自己"
+        case "PROTECTED": return "登录可见"
+        case "PUBLIC": return "公开"
+        case "SPACE": return "空间可见"
+        default: return "可见性未知"
+        }
+    }
+    private var visibilitySymbol: String {
+        switch memo.visibility {
+        case "PRIVATE": return "lock"
+        case "PROTECTED", "SPACE": return "person.2"
+        case "PUBLIC": return "globe"
+        default: return "questionmark.circle"
+        }
     }
     private var markdown: AttributedString {
         let content = memo.content.components(separatedBy: .newlines).filter { line in
@@ -91,15 +167,14 @@ private struct RelatedMemosView: View {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     if let memo = (store.memos + store.archived).first(where: { $0.id == memoID }) {
                         MemoCard(memo: memo)
-                        Text("让想法连起来").font(.title3.weight(.semibold)).padding(.top, 12)
-                        Text("根据共同标签，重新遇见相关记录。") .font(.caption).foregroundStyle(.secondary)
+                        Text("相关记录").font(.headline).padding(.top, 12)
                         let tags = Set(memo.extractedTags)
                         let related = store.memos.filter { $0.id != memoID && !tags.isDisjoint(with: $0.extractedTags) }.sorted { left, right in
                             let leftCount = tags.intersection(left.extractedTags).count
                             let rightCount = tags.intersection(right.extractedTags).count
                             return leftCount == rightCount ? left.date > right.date : leftCount > rightCount
                         }
-                        if related.isEmpty { ContentUnavailableView("还没有相同标签的记录", systemImage: "number", description: Text("在笔记中加上 #标签，让相关的想法慢慢聚在一起。")) }
+                        if related.isEmpty { ContentUnavailableView("没有相关记录", systemImage: "number") }
                         ForEach(Array(related.prefix(20))) { item in MemoCard(memo: item) }
                     } else { ContentUnavailableView("这条记录已不存在", systemImage: "doc") }
                 }.padding(16)
@@ -199,4 +274,9 @@ struct FlowLayout: Layout {
         }
         return (CGSize(width: width, height: y + row), points)
     }
+}
+
+private struct FullMemoHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

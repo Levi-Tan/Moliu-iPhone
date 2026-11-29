@@ -29,7 +29,6 @@ struct ProfileView: View {
         Form {
             Section {
                 HStack { Spacer(); AvatarView(user: store.account?.user, size: 88); Spacer() }.listRowBackground(Color.clear)
-                Text("头像与网页端同步。修改网页头像后下拉刷新即可。") .font(.caption).foregroundStyle(.secondary)
             }
             Section("个人资料") {
                 LabeledContent("用户名", value: store.account?.user.username ?? "")
@@ -58,7 +57,7 @@ struct ArchiveView: View {
         ScrollView {
             LazyVStack(spacing: 12) {
                 if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-                if store.archived.isEmpty { ContentUnavailableView("没有归档记录", systemImage: "archivebox", description: Text("归档的记录会在这里保留，也可以随时恢复。")) }
+                if store.archived.isEmpty { ContentUnavailableView("没有归档记录", systemImage: "archivebox") }
                 ForEach(store.archived) { MemoCard(memo: $0) }
             }.padding(16)
         }.background(Theme.background).navigationTitle("归档").navigationBarTitleDisplayMode(.inline)

@@ -6,6 +6,8 @@ struct HomeView: View {
     @EnvironmentObject private var ai: AIWorkspace
     @State private var tab = 0
     @State private var search = ""
+    @State private var searching = false
+    @FocusState private var searchFocused: Bool
     @State private var selectedTag: String?
     @State private var selectedDate: Date?
     @State private var settings = false
@@ -39,7 +41,7 @@ struct HomeView: View {
                 .onPreferenceChange(ComposerHeightKey.self) { height in
                     if height > 0 { composerHeight = height }
                 }
-                .environmentObject(store).environmentObject(route).environmentObject(ai),
+                .environmentObject(store).environmentObject(route).environmentObject(ai).tint(Theme.green),
                 extraHeight: composerHeight, lift: lift, duration: motion.duration, curve: motion.curve)
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
@@ -57,10 +59,15 @@ struct HomeView: View {
         .onAppear { if route.compose { openEditor() } }
         .onChange(of: motion.mounted) { _, mounted in if !mounted { route.prefill = "" } }
         .sheet(isPresented: $settings) { SettingsView() }
-        .task { await store.refresh() }
+        .task {
+            await store.refresh()
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--settings") { settings = true }
+            #endif
+        }
     }
     private func openEditor() {
-        tab = 0; settings = false
+        tab = 0; settings = false; searching = false; searchFocused = false
         motion.open()
     }
     private func requestClose() {
@@ -70,45 +77,57 @@ struct HomeView: View {
     private var page: some View {
         TabView(selection: $tab) {
             NavigationStack {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 20) {
-                        if store.demo { Label("体验模式", systemImage: "sparkles").font(.caption).foregroundStyle(Theme.green).padding(.horizontal, 4) }
+                VStack(spacing: 0) {
+                    if searching { searchBar }
+                    ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
                         if !store.pending.isEmpty { pendingSection }
-                        HStack {
-                            Text(selectedTag.map { "# " + $0 } ?? "全部记录").font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text("\(filtered.count) 条").font(.caption).foregroundStyle(.tertiary)
-                            if selectedTag != nil || selectedDate != nil {
-                                Button { selectedTag = nil; selectedDate = nil } label: { Image(systemName: "xmark.circle.fill").frame(width: 32, height: 32) }.foregroundStyle(.secondary).accessibilityLabel("清除筛选")
-                            }
-                            Button { withAnimation(.easeInOut(duration: 0.2)) { statsExpanded.toggle() } } label: {
-                                Image(systemName: statsExpanded ? "chevron.up" : "chart.bar.xaxis").frame(width: 36, height: 32)
-                            }.foregroundStyle(statsExpanded ? Theme.green : Color.secondary)
-                                .accessibilityLabel(statsExpanded ? "收起记录活动" : "展开记录活动")
-                        }.padding(.top, 8).padding(.horizontal, 4)
+                        if selectedTag != nil || selectedDate != nil {
+                            HStack {
+                                if let selectedTag { Text("# " + selectedTag).font(.subheadline) }
+                                Spacer()
+                                Text("\(filtered.count) 条").font(.caption).foregroundStyle(.secondary)
+                                Button { selectedTag = nil; selectedDate = nil } label: { Image(systemName: "xmark").frame(width: 32, height: 32) }
+                                    .accessibilityLabel("清除筛选")
+                            }.foregroundStyle(Theme.green).padding(.horizontal, 4)
+                        }
                         if statsExpanded { activityPanel }
                         if let selectedDate {
                             Label(selectedDate.formatted(date: .complete, time: .omitted), systemImage: "calendar").font(.caption).foregroundStyle(Theme.green).padding(.horizontal, 4)
                         }
                         if store.loading && store.memos.isEmpty { ProgressView("正在读取记录…").frame(maxWidth: .infinity).padding(40) }
                         else if filtered.isEmpty {
-                            ContentUnavailableView(hasFilter ? "没有匹配的记录" : "还没有记录", systemImage: hasFilter ? "magnifyingglass" : "square.and.pencil", description: Text(hasFilter ? "试试其他关键词，或清除筛选。" : "轻点下方「新建记录」开始。"))
+                            ContentUnavailableView(hasFilter ? "没有匹配的记录" : "还没有记录", systemImage: hasFilter ? "magnifyingglass" : "square.and.pencil")
                         }
                         ForEach(filtered) { memo in MemoCard(memo: memo, onTag: { selectedTag = $0; selectedDate = nil }) }
-                    }.padding(.horizontal, Theme.pageInset).padding(.top, 22).padding(.bottom, 20)
+                    }.padding(.horizontal, Theme.pageInset).padding(.top, 12).padding(.bottom, 16)
                 }
                 .scrollDismissesKeyboard(.never)
                 .background(Theme.background).refreshable { await store.refresh() }
+                }
                 .navigationTitle("墨流").navigationBarTitleDisplayMode(.inline)
-                .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索记录与标签")
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { settings = true } label: {
                             AvatarView(user: store.account?.user, size: 32)
                         }.buttonStyle(.plain).accessibilityLabel("账户与设置")
                     }
+                    ToolbarItem(placement: .principal) {
+                        Menu {
+                            Button("全部记录 · \(store.memos.count)") { selectedTag = nil; selectedDate = nil; statsExpanded = false }
+                            Toggle("记录活动", isOn: $statsExpanded)
+                        } label: {
+                            HStack(spacing: 5) { Text("墨流").font(.headline); Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium)) }
+                                .foregroundStyle(.primary)
+                        }.accessibilityLabel("记录视图")
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button { route.compose = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("新建记录")
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) { searching.toggle() }
+                            searchFocused = searching
+                            if !searching { search = "" }
+                        } label: { Image(systemName: searching ? "xmark" : "magnifyingglass") }
+                            .accessibilityLabel(searching ? "关闭搜索" : "搜索记录")
                     }
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -119,6 +138,17 @@ struct HomeView: View {
                 .tabItem { Label("标签", systemImage: "number") }.tag(1)
             ReviewView().tabItem { Label("回顾", systemImage: "clock.arrow.circlepath") }.tag(2)
         }
+    }
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("搜索记录与标签", text: $search).focused($searchFocused)
+                .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
+            if !search.isEmpty {
+                Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("清空搜索")
+            }
+        }.font(.subheadline).padding(12).background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, Theme.pageInset).padding(.bottom, 6)
     }
     private var hasFilter: Bool { !search.isEmpty || selectedTag != nil || selectedDate != nil }
     private var filtered: [Memo] {

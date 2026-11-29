@@ -16,6 +16,11 @@ import WidgetKit
                     WidgetCenter.shared.reloadAllTimelines()
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("--demo") { store.startDemo() }
+                    if store.demo && ProcessInfo.processInfo.arguments.contains("--fold-check") {
+                        for index in store.memos.indices { store.memos[index].pinned = false }
+                        let paragraphs = (1...10).map { "\($0). 记录不必急着得出结论。把当下的观察留下来，回头再读，往往会发现新的联系，也更容易看清自己的变化。" }
+                        store.memos.insert(Memo(name: "demo/fold", content: "#阅读/笔记\n\n" + paragraphs.joined(separator: "\n\n"), createTime: Date().ISO8601Format(), pinned: true), at: 0)
+                    }
                     if ProcessInfo.processInfo.arguments.contains("--capture") { route.compose = true }
                     if ProcessInfo.processInfo.arguments.contains("--compose") {
                         route.capture("今天的小发现：给自己留一点空白，想法反而更清楚。\n\n#日常/灵感")

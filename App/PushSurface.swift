@@ -13,6 +13,8 @@ struct PushSurface<Content: View>: UIViewControllerRepresentable {
         PushController(content: content)
     }
     func updateUIViewController(_ controller: PushController<Content>, context: Context) {
+        controller.view.tintColor = Theme.accent
+        controller.host.view.tintColor = Theme.accent
         controller.host.rootView = content
         controller.extraHeight = extraHeight
         controller.view.setNeedsLayout()
@@ -37,6 +39,8 @@ final class PushController<Content: View>: UIViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.tintColor = Theme.accent
+        host.view.tintColor = Theme.accent
         view.clipsToBounds = true
         host.view.backgroundColor = .clear
         host.view.clipsToBounds = false

@@ -18,7 +18,6 @@ struct LoginView: View {
                         BrandMark().padding(10).frame(width: 64, height: 64)
                             .background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 17))
                         Text("墨流").font(.largeTitle.weight(.bold))
-                        Text("Memos 的原生记录客户端") .font(.subheadline).foregroundStyle(.secondary)
                     }.padding(.top, 24)
                     VStack(alignment: .leading, spacing: 18) {
                         field("服务器地址") {
@@ -57,7 +56,6 @@ struct LoginView: View {
                             .disabled(busy || server.isEmpty || (useToken ? token.isEmpty : username.isEmpty || password.isEmpty))
                     }.padding(24).background(Theme.card, in: RoundedRectangle(cornerRadius: 24))
                     VStack(spacing: 16) {
-                        Label("登录凭据安全保存在 iPhone 钥匙串", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
                         Button("体验界面") { store.startDemo() }.font(.subheadline).foregroundStyle(Theme.green)
                     }.frame(maxWidth: .infinity)
                 }.padding(24).frame(maxWidth: 560)
