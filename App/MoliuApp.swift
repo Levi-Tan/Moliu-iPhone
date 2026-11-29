@@ -59,6 +59,7 @@ import WidgetKit
         prefill = text; captureID = UUID(); insights = false; compose = true
     }
     @Published var insights = false
+    @Published var review = false
 }
 
 struct QuickMemoIntent: AppIntent {
@@ -114,8 +115,11 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         return true
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if response.notification.request.content.userInfo["moliu"] as? String == "insights" {
+        let target = response.notification.request.content.userInfo["moliu"] as? String
+        if target == "insights" {
             await MainActor.run { CaptureRoute.shared.insights = true }
+        } else if target == "review" {
+            await MainActor.run { CaptureRoute.shared.review = true }
         }
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }

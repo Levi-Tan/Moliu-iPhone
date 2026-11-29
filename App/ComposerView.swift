@@ -104,8 +104,8 @@ struct ComposerView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !embedded { header }
-            editor.frame(height: embedded ? 132 : nil)
+            if embedded { embeddedMetaBar } else { header }
+            editor.frame(height: embedded ? 124 : nil)
             if let saveError {
                 Text(saveError).font(.caption).foregroundStyle(.red).padding(.horizontal, embedded ? 18 : 26).padding(.vertical, 6)
             }
@@ -126,6 +126,84 @@ struct ComposerView: View {
             }
             formattingBar
         }
+    }
+
+    private var visibilityShortLabel: String {
+        switch visibility {
+        case "PUBLIC": return "公开"
+        case "PROTECTED": return "登录可见"
+        case "SPACE": return "空间可见"
+        default: return "仅自己"
+        }
+    }
+
+    private var embeddedMetaBar: some View {
+        HStack(spacing: 8) {
+            Menu {
+                Button {
+                    selectedSpace = ""
+                    if visibility == "SPACE" { visibility = store.defaultVisibility }
+                } label: {
+                    Label("个人", systemImage: selectedSpace.isEmpty ? "checkmark" : "person")
+                }
+                ForEach(store.spaces) { space in
+                    Button {
+                        selectedSpace = space.name
+                        if !visibilityChosen { visibility = "SPACE" }
+                    } label: {
+                        Label(space.title, systemImage: selectedSpace == space.name ? "checkmark" : "square.stack.3d.up")
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: selectedSpace.isEmpty ? "person" : "square.stack.3d.up")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(store.spaceTitle(for: selectedSpace) ?? "个人")
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .foregroundStyle(selectedSpace.isEmpty ? Color.primary.opacity(0.72) : Theme.green)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(selectedSpace.isEmpty ? Color.primary.opacity(0.06) : Theme.green.opacity(0.12), in: Capsule())
+            }
+            .disabled(busy)
+            .accessibilityLabel("选择空间")
+
+            Menu {
+                Picker("可见性", selection: Binding(get: { visibility }, set: { visibility = $0; visibilityChosen = true })) {
+                    Label("仅自己可见", systemImage: "lock").tag("PRIVATE")
+                    if !selectedSpace.isEmpty {
+                        Label("空间成员可见", systemImage: "square.stack.3d.up").tag("SPACE")
+                    }
+                    Label("登录用户可见", systemImage: "person.2").tag("PROTECTED")
+                    Label("公开", systemImage: "globe").tag("PUBLIC")
+                    if !["PRIVATE", "PROTECTED", "PUBLIC", "SPACE"].contains(visibility) {
+                        Text("保留原可见性").tag(visibility)
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: visibilitySymbol).font(.system(size: 11, weight: .semibold))
+                    Text(visibilityShortLabel).font(.caption.weight(visibility == "PUBLIC" ? .semibold : .medium)).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
+                .foregroundStyle(visibility == "PUBLIC" ? .white : (visibility == "SPACE" ? Theme.green : Color.secondary))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(
+                    visibility == "PUBLIC" ? Color.orange : (visibility == "SPACE" ? Theme.green.opacity(0.12) : Color.primary.opacity(0.05)),
+                    in: Capsule()
+                )
+            }
+            .disabled(busy)
+            .accessibilityLabel("设置可见性")
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
     }
     private var cannotSave: Bool {
         busy || loadingPhotos || (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty)
@@ -232,68 +310,12 @@ struct ComposerView: View {
     }
 
     private var formattingBar: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 20) {
             Button { tags.toggle() } label: { Image(systemName: "number") }.disabled(busy).accessibilityLabel("选择标签")
             if memo == nil && !store.demo {
                 PhotosPicker(selection: $photoSelection, maxSelectionCount: max(1, 6 - photos.count), matching: .images) {
                     if loadingPhotos { ProgressView() } else { Image(systemName: "photo") }
                 }.disabled(loadingPhotos || photos.count >= 6 || busy).accessibilityLabel("添加照片")
-            }
-            if embedded {
-                Menu {
-                    Picker("可见性", selection: Binding(get: { visibility }, set: { visibility = $0; visibilityChosen = true })) {
-                        Label("仅自己可见", systemImage: "lock").tag("PRIVATE")
-                        if !selectedSpace.isEmpty {
-                            Label("空间成员可见", systemImage: "square.stack.3d.up").tag("SPACE")
-                        }
-                        Label("登录用户可见", systemImage: "person.2").tag("PROTECTED")
-                        Label("公开", systemImage: "globe").tag("PUBLIC")
-                        if !["PRIVATE", "PROTECTED", "PUBLIC", "SPACE"].contains(visibility) {
-                            Text("保留原可见性").tag(visibility)
-                        }
-                    }
-                } label: {
-                    if visibility == "PUBLIC" {
-                        HStack(spacing: 4) {
-                            Image(systemName: "globe").font(.system(size: 12, weight: .semibold))
-                            Text("公开").font(.caption2.weight(.semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Color.orange, in: Capsule())
-                    } else {
-                        Image(systemName: visibilitySymbol).frame(width: 24, height: 28)
-                    }
-                }.disabled(busy).accessibilityLabel("设置可见性")
-                if !store.spaces.isEmpty {
-                    Menu {
-                        Button {
-                            selectedSpace = ""
-                            if visibility == "SPACE" { visibility = store.defaultVisibility }
-                        } label: {
-                            Label("个人", systemImage: selectedSpace.isEmpty ? "checkmark" : "person")
-                        }
-                        ForEach(store.spaces) { space in
-                            Button {
-                                selectedSpace = space.name
-                                if !visibilityChosen { visibility = "SPACE" }
-                            } label: {
-                                Label(space.title, systemImage: selectedSpace == space.name ? "checkmark" : "square.stack.3d.up")
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "square.stack.3d.up").font(.system(size: 13))
-                            if let title = store.spaceTitle(for: selectedSpace) {
-                                Text(title).font(.caption).lineLimit(1)
-                            }
-                        }
-                        .foregroundStyle(selectedSpace.isEmpty ? Color.secondary : Theme.green)
-                        .padding(.horizontal, selectedSpace.isEmpty ? 4 : 8)
-                        .padding(.vertical, 4)
-                        .background(selectedSpace.isEmpty ? Color.clear : Theme.green.opacity(0.1), in: Capsule())
-                    }.disabled(busy).accessibilityLabel("选择空间")
-                }
             }
             Menu {
                 Button("插入列表", systemImage: "list.bullet") { insert("\n- ") }

@@ -4,13 +4,23 @@ struct HomeView: View {
     @EnvironmentObject private var store: MemoStore
     @EnvironmentObject private var route: CaptureRoute
     @EnvironmentObject private var ai: AIWorkspace
+    private enum SpaceScope: Equatable {
+        case all
+        case personal
+        case space(String)
+        var spaceName: String? {
+            if case .space(let name) = self { return name }
+            return nil
+        }
+    }
+
     @State private var tab = 0
     @State private var search = ""
     @State private var searchVisible = false
     @FocusState private var searchFocused: Bool
     @State private var selectedTag: String?
     @State private var selectedDate: Date?
-    @State private var selectedSpace: String?
+    @State private var spaceScope: SpaceScope = .all
     @State private var creatingSpace = false
     @State private var newSpaceTitle = ""
     @State private var settings = false
@@ -84,7 +94,16 @@ struct HomeView: View {
         .onChange(of: route.compose) { _, open in
             if open { openEditor() } else { requestClose() }
         }
-        .onAppear { if route.compose { openEditor() } }
+        .onChange(of: route.review) { _, open in
+            if open {
+                switchTab(2)
+                route.review = false
+            }
+        }
+        .onAppear {
+            if route.compose { openEditor() }
+            if route.review { switchTab(2); route.review = false }
+        }
         .onChange(of: motion.mounted) { _, mounted in
             if !mounted {
                 route.prefill = ""
@@ -105,7 +124,7 @@ struct HomeView: View {
                 Task {
                     if let created = await store.createSpace(title: title) {
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
-                            selectedSpace = created.name
+                            spaceScope = .space(created.name)
                             selectedTag = nil
                             selectedDate = nil
                             tab = 0
@@ -155,15 +174,20 @@ struct HomeView: View {
         switch tab {
         case 1: return "标签"
         case 2: return "回顾"
-        default: return store.spaceTitle(for: selectedSpace) ?? "墨流"
+        default:
+            switch spaceScope {
+            case .all: return "墨流"
+            case .personal: return "个人"
+            case .space(let name): return store.spaceTitle(for: name) ?? "空间"
+            }
         }
     }
 
     /// Real height-interpolated morph from the 54pt capture bar to the measured composer card.
     private var morphingComposer: some View {
-        let targetHeight = motion.presented ? max(composerHeight, 200) : collapsedBarHeight
+        let targetHeight = motion.presented ? max(composerHeight, 224) : collapsedBarHeight
         return ZStack(alignment: .top) {
-            ComposerView(initial: route.prefill, captureID: route.captureID, defaultSpace: selectedSpace, embedded: true,
+            ComposerView(initial: route.prefill, captureID: route.captureID, defaultSpace: spaceScope.spaceName, embedded: true,
                          closeRequested: motion.closing, onClose: requestClose)
                 .fixedSize(horizontal: false, vertical: true)
                 .background {
@@ -207,7 +231,7 @@ struct HomeView: View {
                 if tab == 1 {
                     TagsView { tag in
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
-                            selectedTag = tag; selectedDate = nil; selectedSpace = nil; tab = 0
+                            selectedTag = tag; selectedDate = nil; spaceScope = .all; tab = 0
                         }
                     }
                     .transition(.opacity.combined(with: .offset(y: 10)))
@@ -217,7 +241,7 @@ struct HomeView: View {
                     ReviewView(
                         onTag: { tag in
                             withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
-                                selectedTag = tag; selectedDate = nil; selectedSpace = nil; tab = 0
+                                selectedTag = tag; selectedDate = nil; spaceScope = .all; tab = 0
                             }
                         },
                         onToast: showToast
@@ -239,10 +263,10 @@ struct HomeView: View {
                     Menu {
                         Button {
                             withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
-                                tab = 0; selectedSpace = nil; selectedTag = nil; selectedDate = nil; statsExpanded = false
+                                tab = 0; spaceScope = .all; selectedTag = nil; selectedDate = nil; statsExpanded = false
                             }
                         } label: {
-                            Label("全部记录 · \(store.memos.count)", systemImage: tab == 0 && selectedSpace == nil && selectedTag == nil && selectedDate == nil ? "checkmark" : "rectangle.stack")
+                            Label("全部记录 · \(store.memos.count)", systemImage: tab == 0 && spaceScope == .all && selectedTag == nil && selectedDate == nil ? "checkmark" : "rectangle.stack")
                         }
                         Button { switchTab(1) } label: {
                             Label("标签 · \(store.tags.count)", systemImage: tab == 1 ? "checkmark" : "number")
@@ -252,14 +276,22 @@ struct HomeView: View {
                         }
                         if !store.spaces.isEmpty || store.account?.api == "/api" {
                             Section("空间") {
+                                let personalCount = store.memos.filter { $0.space == nil || $0.space?.isEmpty == true }.count
+                                Button {
+                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+                                        spaceScope = .personal; selectedTag = nil; selectedDate = nil; tab = 0
+                                    }
+                                } label: {
+                                    Label("个人 · \(personalCount)", systemImage: tab == 0 && spaceScope == .personal ? "checkmark" : "person")
+                                }
                                 ForEach(store.spaces) { space in
                                     let count = store.memos.filter { $0.space == space.name }.count
                                     Button {
                                         withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
-                                            selectedSpace = space.name; selectedTag = nil; selectedDate = nil; tab = 0
+                                            spaceScope = .space(space.name); selectedTag = nil; selectedDate = nil; tab = 0
                                         }
                                     } label: {
-                                        Label("\(space.title) · \(count)", systemImage: tab == 0 && selectedSpace == space.name ? "checkmark" : "square.stack.3d.up")
+                                        Label("\(space.title) · \(count)", systemImage: tab == 0 && spaceScope == .space(space.name) ? "checkmark" : "square.stack.3d.up")
                                     }
                                 }
                                 Button {
@@ -296,24 +328,36 @@ struct HomeView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     if !store.pending.isEmpty { pendingSection }
-                    if selectedTag != nil || selectedDate != nil || selectedSpace != nil || !search.isEmpty {
-                        HStack {
-                            if let spaceTitle = store.spaceTitle(for: selectedSpace) {
-                                Label(spaceTitle, systemImage: "square.stack.3d.up").font(.subheadline)
+                    if selectedTag != nil || selectedDate != nil || spaceScope != .all || !search.isEmpty {
+                        HStack(spacing: 8) {
+                            if spaceScope == .personal {
+                                Label("个人", systemImage: "person").font(.caption.weight(.medium))
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(Theme.green.opacity(0.10), in: Capsule())
+                            } else if let spaceTitle = store.spaceTitle(for: spaceScope.spaceName) {
+                                Label(spaceTitle, systemImage: "square.stack.3d.up").font(.caption.weight(.medium))
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(Theme.green.opacity(0.10), in: Capsule())
                             }
-                            if let selectedTag { Text("# " + selectedTag).font(.subheadline) }
-                            if !search.isEmpty { Text("搜索「\(search)」").font(.subheadline) }
+                            if let selectedTag {
+                                Text("# " + selectedTag).font(.caption.weight(.medium))
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(Theme.green.opacity(0.10), in: Capsule())
+                            }
+                            if !search.isEmpty {
+                                Text("搜索「\(search)」").font(.caption.weight(.medium))
+                            }
                             Spacer()
                             Text("\(filtered.count) 条").font(.caption).foregroundStyle(.secondary)
-                            if selectedTag != nil || selectedDate != nil || selectedSpace != nil {
+                            if selectedTag != nil || selectedDate != nil || spaceScope != .all {
                                 Button {
                                     withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
-                                        selectedTag = nil; selectedDate = nil; selectedSpace = nil
+                                        selectedTag = nil; selectedDate = nil; spaceScope = .all
                                     }
-                                } label: { Image(systemName: "xmark").frame(width: 32, height: 32) }
+                                } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 16)) }
                                     .accessibilityLabel("清除筛选")
                             }
-                        }.foregroundStyle(Theme.green).padding(.horizontal, 4)
+                        }.foregroundStyle(Theme.green).padding(.horizontal, 2)
                     }
                     if statsExpanded { activityPanel }
                     if let selectedDate {
@@ -323,10 +367,10 @@ struct HomeView: View {
                     else if filtered.isEmpty {
                         VStack(spacing: 14) {
                             ContentUnavailableView(
-                                hasFilter ? (selectedSpace != nil && search.isEmpty && selectedTag == nil ? "这个空间还没有记录" : "没有匹配的记录") : "还没有记录",
-                                systemImage: hasFilter ? (selectedSpace != nil && search.isEmpty && selectedTag == nil ? "square.stack.3d.up" : "magnifyingglass") : "square.and.pencil"
+                                hasFilter ? (spaceScope.spaceName != nil && search.isEmpty && selectedTag == nil ? "这个空间还没有记录" : "没有匹配的记录") : "还没有记录",
+                                systemImage: hasFilter ? (spaceScope.spaceName != nil && search.isEmpty && selectedTag == nil ? "square.stack.3d.up" : "magnifyingglass") : "square.and.pencil"
                             )
-                            if let spaceTitle = store.spaceTitle(for: selectedSpace), search.isEmpty, selectedTag == nil {
+                            if let spaceTitle = store.spaceTitle(for: spaceScope.spaceName), search.isEmpty, selectedTag == nil {
                                 Button { route.compose = true } label: {
                                     Label("在「\(spaceTitle)」中写第一条", systemImage: "plus")
                                         .font(.subheadline.weight(.medium))
@@ -343,7 +387,7 @@ struct HomeView: View {
                                  onSpace: { space in
                                      UISelectionFeedbackGenerator().selectionChanged()
                                      withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
-                                         selectedSpace = space; selectedTag = nil; selectedDate = nil
+                                         spaceScope = .space(space); selectedTag = nil; selectedDate = nil
                                      }
                                  },
                                  onToast: showToast)
@@ -395,10 +439,16 @@ struct HomeView: View {
         }
     }
 
-    private var hasFilter: Bool { !search.isEmpty || selectedTag != nil || selectedDate != nil || selectedSpace != nil }
+    private var hasFilter: Bool { !search.isEmpty || selectedTag != nil || selectedDate != nil || spaceScope != .all }
     private var filtered: [Memo] {
         store.memos.filter { memo in
-            (selectedSpace == nil || memo.space == selectedSpace) &&
+            let matchesSpace: Bool
+            switch spaceScope {
+            case .all: matchesSpace = true
+            case .personal: matchesSpace = (memo.space == nil || memo.space?.isEmpty == true)
+            case .space(let name): matchesSpace = memo.space == name
+            }
+            return matchesSpace &&
             (selectedTag == nil || memo.extractedTags.contains { $0 == selectedTag || $0.hasPrefix((selectedTag ?? "") + "/") }) &&
             (selectedDate == nil || Calendar.current.isDate(memo.date, inSameDayAs: selectedDate ?? memo.date)) &&
             (search.isEmpty || memo.content.localizedCaseInsensitiveContains(search))
@@ -421,7 +471,7 @@ struct HomeView: View {
 
     private var capturePlaceholder: String {
         if !store.draft.isEmpty || !store.draftPhotos.isEmpty { return "继续上次的草稿" }
-        if let spaceTitle = store.spaceTitle(for: selectedSpace) { return "在「\(spaceTitle)」中记一条…" }
+        if let spaceTitle = store.spaceTitle(for: spaceScope.spaceName) { return "在「\(spaceTitle)」中记一条…" }
         return "此刻，想记点什么？"
     }
 

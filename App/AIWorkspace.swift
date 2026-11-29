@@ -7,6 +7,7 @@ import CryptoKit
         var enabled = false
         var automatic = false
         var notifications = false
+        var weekendReminders = true
         var lastAttempt: Date?
         var knownReportNames: [String]?
     }
@@ -42,14 +43,74 @@ import CryptoKit
         if enabled {
             do {
                 preferences.notifications = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
-                if preferences.notifications { preferences.knownReportNames = knownMemos.filter { $0.extractedTags.contains("墨流/AI通知") }.map(\.name) }
+                if preferences.notifications {
+                    preferences.knownReportNames = knownMemos.filter { $0.extractedTags.contains("墨流/AI通知") }.map(\.name)
+                    await refreshWeekendReminders(memos: knownMemos)
+                }
                 if !preferences.notifications { error = "通知未获授权，可在 iPhone 设置中为墨流开启通知。" }
             } catch { self.error = error.localizedDescription }
-        } else { preferences.notifications = false }
+        } else {
+            preferences.notifications = false
+            clearWeekendReminders()
+        }
         savePreferences()
+    }
+    func setWeekendReminders(_ enabled: Bool, memos: [Memo] = []) async {
+        preferences.weekendReminders = enabled
+        if enabled && !preferences.notifications {
+            await setNotifications(true, knownMemos: memos)
+        } else if enabled {
+            await refreshWeekendReminders(memos: memos)
+        } else {
+            clearWeekendReminders()
+        }
+        savePreferences()
+    }
+    private func clearWeekendReminders() {
+        let ids = (0..<3).map { "moliu.weekend.review.\($0)" }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+    }
+    /// Schedules 2–3 casual weekend check-in reminders at relaxed, varied times.
+    func refreshWeekendReminders(memos: [Memo]) async {
+        clearWeekendReminders()
+        guard preferences.notifications, preferences.weekendReminders else { return }
+        let center = UNUserNotificationCenter.current()
+        let count = Int.random(in: 2...3)
+        // Weekday: 7 = Saturday, 1 = Sunday. Pick varied relaxed slots across the weekend.
+        let candidates: [(Int, Int)] = [(7, 10), (7, 15), (7, 20), (1, 11), (1, 16), (1, 21)]
+        let slots = Array(candidates.shuffled().prefix(count))
+        let prompts = [
+            "周末慢下来看看：翻翻最近记下的想法，哪一条现在看有了新感觉？",
+            "随便问问自己：这周记下的事里，有哪些还想继续往下想？",
+            "周末小回看：打开墨流随机遇见一条旧记录，或者让 AI 帮你聊聊近期变化。"
+        ]
+        let recent = memos.filter { !$0.extractedTags.contains("墨流/AI回顾") }.prefix(12)
+        for (index, slot) in slots.enumerated() {
+            var components = DateComponents()
+            components.weekday = slot.0
+            components.hour = slot.1
+            components.minute = Int.random(in: 5...52)
+            let content = UNMutableNotificationContent()
+            content.title = "墨流 · 周末随手回顾"
+            if let sample = recent.randomElement() {
+                let snippet = sample.content
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .prefix(34)
+                content.body = snippet.isEmpty ? prompts[index % prompts.count] : "之前写过「\(snippet)…」，现在再看有什么新想法？"
+            } else {
+                content.body = prompts[index % prompts.count]
+            }
+            content.sound = .default
+            content.userInfo = ["moliu": "review"]
+            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
+            let request = UNNotificationRequest(identifier: "moliu.weekend.review.\(index)", content: content, trigger: trigger)
+            try? await center.add(request)
+        }
     }
     func maybeAutomatic(store: MemoStore) async {
         await notifySynchronizedReports(store: store)
+        await refreshWeekendReminders(memos: store.memos)
         guard preferences.enabled, preferences.automatic, !store.demo, !running,
               Date().timeIntervalSince(preferences.lastAttempt ?? .distantPast) >= 86400,
               !store.memos.isEmpty else { return }
@@ -108,8 +169,14 @@ struct AIWorkspaceView: View {
             Section {
                 Toggle("启用墨流 AI", isOn: $ai.preferences.enabled).onChange(of: ai.preferences.enabled) { _, _ in ai.savePreferences() }
             }
+            Section("回顾提醒") {
+                Toggle("周末随意提醒（2–3 次）", isOn: Binding(
+                    get: { ai.preferences.notifications && ai.preferences.weekendReminders },
+                    set: { value in Task { await ai.setWeekendReminders(value, memos: store.memos) } }
+                ))
+            }
             if ai.preferences.enabled {
-                Section("回顾与通知") {
+                Section("AI 分析") {
                     Toggle("同步时自动回顾", isOn: $ai.preferences.automatic).onChange(of: ai.preferences.automatic) { _, _ in ai.savePreferences() }
                     Toggle("完成后通知我", isOn: Binding(get: { ai.preferences.notifications }, set: { value in Task { await ai.setNotifications(value, knownMemos: store.memos) } }))
                     Button { Task { await ai.generate(store: store) } } label: {

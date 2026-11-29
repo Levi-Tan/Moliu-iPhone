@@ -13,11 +13,12 @@ struct AboutView: View {
                         .background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 5) {
                         Text("墨流").font(.headline)
-                        Text(version).font(.caption).foregroundStyle(.secondary)
+                        Text("\(version) · by Levi Tan").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.vertical, 8)
             }
             Section {
+                LabeledContent("作者", value: "Levi Tan")
                 Link(destination: URL(string: "https://github.com/Levi-Tan/Moliu-iPhone")!) {
                     Label("源代码", systemImage: "chevron.left.forwardslash.chevron.right")
                 }

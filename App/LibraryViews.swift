@@ -59,6 +59,8 @@ struct TagsView: View {
 
 struct ReviewView: View {
     @EnvironmentObject private var store: MemoStore
+    @EnvironmentObject private var ai: AIWorkspace
+    @EnvironmentObject private var route: CaptureRoute
     var onTag: ((String) -> Void)? = nil
     var onToast: ((String) -> Void)? = nil
     @State private var selection: Memo?
@@ -80,6 +82,7 @@ struct ReviewView: View {
                 Button { choose() } label: {
                     Label("再遇见一条", systemImage: "shuffle").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).padding(16)
                 }.buttonStyle(.plain).foregroundStyle(Theme.green).background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 16)).disabled(scopedMemos.isEmpty)
+                weekendCard
                 if !anniversaryMemos.isEmpty {
                     Text("那年今日").font(.headline).padding(.top, 10)
                     ForEach(anniversaryMemos) { memo in MemoCard(memo: memo, onTag: onTag, onToast: onToast) }
@@ -92,6 +95,34 @@ struct ReviewView: View {
                 if let id = selection?.id { selection = scopedMemos.first { $0.id == id } }
                 if selection == nil { choose() }
             }
+    }
+    private var weekendCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(isOn: Binding(
+                get: { ai.preferences.notifications && ai.preferences.weekendReminders },
+                set: { value in Task { await ai.setWeekendReminders(value, memos: store.memos) } }
+            )) {
+                Label("周末随意提醒（2–3 次）", systemImage: "bell.badge")
+                    .font(.subheadline)
+            }.tint(Theme.green)
+            if ai.preferences.enabled && !store.demo {
+                Divider()
+                Button {
+                    route.insights = true
+                } label: {
+                    HStack {
+                        Label("AI 回顾与提问", systemImage: "sparkles")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Theme.green)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(16)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
     private var scopePicker: some View {
         VStack(alignment: .leading, spacing: 8) {
