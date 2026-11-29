@@ -1,0 +1,230 @@
+import SwiftUI
+import Network
+import CryptoKit
+
+@MainActor final class MemoStore: ObservableObject {
+    @Published var account: Account?
+    @Published var memos: [Memo] = []
+    @Published var archived: [Memo] = []
+    @Published var pending: [PendingMemo] = []
+    @Published var loading = false
+    @Published var syncing = false
+    @Published var error: String?
+    @Published var lastSync: Date?
+    @Published var demo = false
+    @Published var draft = ""
+    @Published var draftPhotos: [PendingPhoto] = []
+    private var client: MemosClient?
+    private let monitor = NWPathMonitor()
+    private var generation = UUID()
+    private let imageCache = NSCache<NSString, NSData>()
+    private struct Cache: Codable { var accountKey: String; var memos: [Memo]; var pending: [PendingMemo]; var draft: String; var lastSync: Date?; var draftPhotos: [PendingPhoto]? }
+    private var cacheURL: URL? {
+        guard let account else { return nil }
+        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Moliu", isDirectory: true)
+        let encoded = SHA256.hash(data: Data(account.key.utf8)).map { String(format: "%02x", $0) }.joined()
+        return directory.appendingPathComponent(encoded + ".json")
+    }
+    init() {
+        do { if let account = try Vault.load() { activate(MemosClient(account: account)) } }
+        catch { self.error = error.localizedDescription }
+        monitor.pathUpdateHandler = { [weak self] path in
+            if path.status == .satisfied { Task { @MainActor in await self?.refresh() } }
+        }
+        monitor.start(queue: DispatchQueue(label: "app.moliu.network"))
+        imageCache.totalCostLimit = 32 * 1024 * 1024
+    }
+    deinit { monitor.cancel() }
+
+    func activate(_ client: MemosClient) {
+        generation = UUID(); self.client = client; account = client.account; demo = false
+        archived = []; imageCache.removeAllObjects()
+        memos = []; pending = []; draft = ""; draftPhotos = []; lastSync = nil
+        if let url = cacheURL, let data = try? Data(contentsOf: url) {
+            do {
+                let cache = try JSONDecoder().decode(Cache.self, from: data)
+                guard cache.accountKey == account?.key else { return }
+                memos = cache.memos; pending = cache.pending; draft = cache.draft; lastSync = cache.lastSync
+                draftPhotos = cache.draftPhotos ?? []
+            } catch { self.error = "本地缓存读取失败，原文件已保留：\(error.localizedDescription)" }
+        }
+        let run = generation
+        client.credentialsChanged = { [weak self] account in
+            guard self?.generation == run else { return }
+            self?.account = account
+            do { try Vault.save(account) } catch { self?.error = error.localizedDescription }
+        }
+    }
+    func login(server: String, username: String, password: String, token: String, useToken: Bool, api: String) async throws {
+        let client = try await MemosClient.login(server: server, username: username, password: password, token: token, useToken: useToken, apiPreference: api)
+        try Vault.save(client.account)
+        activate(client)
+        await refresh()
+    }
+    @discardableResult func persist() -> Bool {
+        guard !demo, let url = cacheURL, let account else { return demo }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(Cache(accountKey: account.key, memos: memos, pending: pending, draft: draft, lastSync: lastSync, draftPhotos: draftPhotos))
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            return true
+        } catch { self.error = "无法保存到本机，请保留编辑器中的文字：\(error.localizedDescription)"; return false }
+    }
+    func saveDraft(_ text: String) { draft = text; _ = persist() }
+    func saveDraftPhotos(_ photos: [PendingPhoto]) { draftPhotos = photos; _ = persist() }
+    func refresh() async {
+        guard !loading, !syncing, let client, !demo else { return }
+        let run = generation
+        loading = true
+        defer { if generation == run { loading = false } }
+        do {
+            let user = try await client.currentUser()
+            guard generation == run else { return }
+            client.account.user = user; account = client.account
+            try Vault.save(client.account)
+            try await flush(client: client, run: run)
+            guard generation == run else { return }
+            var all: [Memo] = []; var token = ""; var seen = Set<String>()
+            repeat {
+                let page = try await client.list(pageToken: token)
+                guard generation == run else { return }
+                all += page.memos; token = page.next
+                if !token.isEmpty && !seen.insert(token).inserted { throw ClientError.invalidResponse }
+            } while !token.isEmpty
+            guard generation == run else { return }
+            memos = Dictionary(all.map { ($0.name, $0) }, uniquingKeysWith: { _, new in new }).values.sorted { $0.date > $1.date }
+            lastSync = Date(); _ = persist()
+        } catch { if generation == run { self.error = error.localizedDescription } }
+    }
+    func enqueue(_ content: String, photos: [PendingPhoto] = [], visibility: String = "PRIVATE") async -> Bool {
+        var text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !photos.isEmpty else { return false }
+        if text.isEmpty { text = "📷" }
+        if demo {
+            memos.insert(Memo(name: "demo/" + UUID().uuidString, content: text, createTime: ISO8601DateFormatter().string(from: Date())), at: 0)
+            draft = ""; draftPhotos = []; return true
+        }
+        let item = PendingMemo(content: text, photos: photos, visibility: visibility)
+        pending.append(item)
+        let previousDraft = draft; let previousPhotos = draftPhotos; draft = ""; draftPhotos = []
+        guard persist() else { pending.removeAll { $0.id == item.id }; draft = previousDraft; draftPhotos = previousPhotos; return false }
+        Task { await syncPending() }
+        return true
+    }
+    func syncPending() async {
+        guard !loading, !syncing, let client else { return }
+        let run = generation
+        syncing = true
+        defer { if generation == run { syncing = false } }
+        do { try await flush(client: client, run: run) }
+        catch { if generation == run { self.error = "记录已保存在本机，尚未同步。\n" + error.localizedDescription } }
+    }
+    private func flush(client: MemosClient, run: UUID) async throws {
+        while let item = pending.first {
+            let memo = try await client.create(item)
+            guard generation == run else { return }
+            pending.removeAll { $0.id == item.id }
+            memos.removeAll { $0.name == memo.name }; memos.insert(memo, at: 0)
+            guard persist() else { throw ClientError.invalidResponse }
+        }
+    }
+    func update(_ memo: Memo, content: String? = nil, pinned: Bool? = nil, state: String? = nil, visibility: String? = nil) async -> Bool {
+        let run = generation
+        do {
+            var updated = memo
+            if demo {
+                if let content { updated.content = content }; if let pinned { updated.pinned = pinned }
+                if let state { updated.state = state }; if let visibility { updated.visibility = visibility }
+            }
+            else { guard let client else { return false }; updated = try await client.update(memo, content: content, pinned: pinned, state: state, visibility: visibility) }
+            guard generation == run else { return false }
+            memos.removeAll { $0.id == memo.id }; archived.removeAll { $0.id == memo.id }
+            if updated.state == "ARCHIVED" { archived.insert(updated, at: 0) }
+            else { memos.append(updated); memos.sort { $0.date > $1.date } }
+            _ = persist(); return true
+        } catch { if generation == run { self.error = error.localizedDescription }; return false }
+    }
+    func delete(_ memo: Memo) async {
+        let run = generation
+        do {
+            if !demo { guard let client else { return }; try await client.delete(memo) }
+            guard generation == run else { return }
+            memos.removeAll { $0.id == memo.id }; _ = persist()
+            archived.removeAll { $0.id == memo.id }
+        } catch { if generation == run { self.error = error.localizedDescription } }
+    }
+    func logout() {
+        do { try Vault.clear() } catch { self.error = error.localizedDescription; return }
+        _ = persist(); generation = UUID(); client = nil; account = nil
+        memos = []; pending = []; draft = ""; draftPhotos = []; demo = false; loading = false; syncing = false; lastSync = nil
+        archived = []; imageCache.removeAllObjects()
+    }
+    func startDemo() {
+        generation = UUID(); demo = true; client = nil; pending = []; draft = ""; draftPhotos = []
+        account = Account(server: URL(string: "https://demo.invalid")!, api: "/api/v1", token: "", passwordSession: false, user: MemosUser(name: "users/demo", username: "体验者", displayName: "记录生活的你"), cookies: [])
+        let samples = ["今天散步时想到：记录不必等到想清楚。先留下一颗种子，时间会让它生长。\n\n#日常/灵感 #思考", "读到一句很喜欢的话：\n\n把注意力放在自己能够影响的事情上。\n\n#阅读 #长期主义", "让记录成为生活的呼吸。\n\n- 少一点整理的压力\n- 多一点真实的观察\n- 每天给自己留几句话\n\n#生活 #习惯", "咖啡馆靠窗的位置，阳光刚好落在书页上。这样的普通时刻，也值得被记住。\n\n#日常/片刻", "一个小想法：用提问代替结论。\n\n今天有什么让我改变了看法？\n\n#思考 #复盘"]
+        let formatter = ISO8601DateFormatter()
+        memos = (0..<32).map { (index: Int) -> Memo in
+            let hours = Double(index * index + index)
+            let date = Date().addingTimeInterval(-hours * 3600)
+            let timestamp = formatter.string(from: date)
+            return Memo(name: "demo/\(index)", content: samples[index % samples.count], createTime: timestamp, pinned: index == 0)
+        }
+    }
+    var tags: [(String, Int)] {
+        var counts: [String: Int] = [:]
+        for memo in memos { for tag in memo.extractedTags { counts[tag, default: 0] += 1 } }
+        return counts.map { ($0.key, $0.value) }.sorted { $0.0.localizedStandardCompare($1.0) == .orderedAscending }
+    }
+    func imageData(_ attachment: MemoAttachment) async throws -> Data {
+        guard let client else { throw ClientError.invalidResponse }
+        let key = (client.account.key + "|" + attachment.name) as NSString
+        if let data = imageCache.object(forKey: key) { return data as Data }
+        let data = try await client.download(attachment)
+        guard account?.key == client.account.key else { throw CancellationError() }
+        imageCache.setObject(data as NSData, forKey: key, cost: data.count)
+        return data
+    }
+    func avatarData() async throws -> Data {
+        guard let client else { throw ClientError.invalidResponse }
+        let key = (client.account.key + "|avatar|" + (account?.user.avatarUrl ?? "")) as NSString
+        if let data = imageCache.object(forKey: key) { return data as Data }
+        let data = try await client.avatarData()
+        guard account?.key == client.account.key else { throw CancellationError() }
+        imageCache.setObject(data as NSData, forKey: key, cost: data.count)
+        return data
+    }
+    func saveProfile(displayName: String, description: String) async throws {
+        guard let client else { return }
+        let user = try await client.updateProfile(displayName: displayName, description: description)
+        guard account?.key == client.account.key else { throw CancellationError() }
+        account?.user = user; try Vault.save(client.account)
+    }
+    func loadArchived() async throws {
+        guard let client else { return }
+        let run = generation
+        var records: [Memo] = []; var token = ""; var seen = Set<String>()
+        repeat {
+            let page = try await client.list(pageToken: token, state: "ARCHIVED")
+            guard run == generation else { return }
+            records += page.memos; token = page.next
+            if !token.isEmpty && !seen.insert(token).inserted { throw ClientError.invalidResponse }
+        } while !token.isEmpty
+        archived = records
+    }
+    func serverInsights(names: [String], kind: String) async throws -> InsightReport {
+        guard let client else { throw ClientError.invalidResponse }
+        do {
+            let data = try await client.request("/ai:insights", method: "POST", body: ["memoNames": names, "kind": kind])
+            return try JSONDecoder().decode(InsightReport.self, from: data)
+        } catch ClientError.http(let code, _) where [404, 405, 501].contains(code) {
+            throw NSError(domain: "Moliu", code: code, userInfo: [NSLocalizedDescriptionKey: "此 Memos 服务尚未安装墨流 AI 扩展，请先部署公开 fork 中的扩展。现有 AI 配置可以直接复用。"])
+        }
+    }
+    func suggestedTags(content: String) async throws -> [String] {
+        guard let client else { throw ClientError.invalidResponse }
+        let data = try await client.request("/ai:suggestTags", method: "POST", body: ["content": content, "candidateTags": tags.prefix(64).map(\.0)])
+        struct Response: Decodable { var tags: [String]? }
+        return try JSONDecoder().decode(Response.self, from: data).tags ?? []
+    }
+}

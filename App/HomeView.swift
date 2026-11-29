@@ -1,0 +1,138 @@
+import SwiftUI
+
+struct HomeView: View {
+    @EnvironmentObject private var store: MemoStore
+    @EnvironmentObject private var route: CaptureRoute
+    @State private var tab = 0
+    @State private var search = ""
+    @State private var selectedTag: String?
+    @State private var selectedDate: Date?
+    @State private var settings = false
+    @State private var statsExpanded = false
+    var body: some View {
+        TabView(selection: $tab) {
+            NavigationStack {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        if store.demo { Label("体验模式", systemImage: "sparkles").font(.caption).foregroundStyle(.indigo).padding(.horizontal, 4) }
+                        if !store.pending.isEmpty { pendingSection }
+                        HStack {
+                            Text(selectedTag.map { "# " + $0 } ?? "全部记录").font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("\(filtered.count) 条").font(.caption).foregroundStyle(.tertiary)
+                            if selectedTag != nil || selectedDate != nil {
+                                Button { selectedTag = nil; selectedDate = nil } label: { Image(systemName: "xmark.circle.fill").frame(width: 32, height: 32) }.foregroundStyle(.secondary).accessibilityLabel("清除筛选")
+                            }
+                            Button { withAnimation(.easeInOut(duration: 0.2)) { statsExpanded.toggle() } } label: {
+                                Image(systemName: statsExpanded ? "chevron.up" : "chart.bar.xaxis").frame(width: 36, height: 32)
+                            }.foregroundStyle(statsExpanded ? Color.indigo : Color.secondary)
+                                .accessibilityLabel(statsExpanded ? "收起记录活动" : "展开记录活动")
+                        }.padding(.top, 8).padding(.horizontal, 4)
+                        if statsExpanded { activityPanel }
+                        if let selectedDate {
+                            Label(selectedDate.formatted(date: .complete, time: .omitted), systemImage: "calendar").font(.caption).foregroundStyle(.indigo).padding(.horizontal, 4)
+                        }
+                        if store.loading && store.memos.isEmpty { ProgressView("正在读取记录…").frame(maxWidth: .infinity).padding(40) }
+                        else if filtered.isEmpty {
+                            ContentUnavailableView(hasFilter ? "没有匹配的记录" : "还没有记录", systemImage: hasFilter ? "magnifyingglass" : "square.and.pencil", description: Text(hasFilter ? "试试其他关键词，或清除筛选。" : "轻点下方「新建记录」开始。"))
+                        }
+                        ForEach(filtered) { memo in MemoCard(memo: memo, onTag: { selectedTag = $0; selectedDate = nil }) }
+                    }.padding(16)
+                }
+                .background(Theme.background).refreshable { await store.refresh() }
+                .navigationTitle("墨流").navigationBarTitleDisplayMode(.inline)
+                .searchable(text: $search, prompt: "搜索记录与标签")
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { settings = true } label: {
+                            AvatarView(user: store.account?.user, size: 32)
+                        }.buttonStyle(.plain).accessibilityLabel("账户与设置")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { route.compose = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("新建记录")
+                    }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { captureBar }
+            }.tabItem { Label("记录", systemImage: "rectangle.stack") }.tag(0)
+            TagsView { tag in selectedTag = tag; selectedDate = nil; tab = 0 }
+                .tabItem { Label("标签", systemImage: "number") }.tag(1)
+            ReviewView().tabItem { Label("回顾", systemImage: "clock.arrow.circlepath") }.tag(2)
+        }
+        .sheet(isPresented: $settings) { SettingsView() }
+        .task { await store.refresh() }
+    }
+    private var hasFilter: Bool { !search.isEmpty || selectedTag != nil || selectedDate != nil }
+    private var filtered: [Memo] {
+        store.memos.filter { memo in
+            (selectedTag == nil || memo.extractedTags.contains { $0 == selectedTag || $0.hasPrefix((selectedTag ?? "") + "/") }) &&
+            (selectedDate == nil || Calendar.current.isDate(memo.date, inSameDayAs: selectedDate ?? memo.date)) &&
+            (search.isEmpty || memo.content.localizedCaseInsensitiveContains(search))
+        }.sorted {
+            if ($0.pinned ?? false) != ($1.pinned ?? false) { return $0.pinned == true }
+            return $0.date > $1.date
+        }
+    }
+    private var activityPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HeatmapView(memos: store.memos, select: { selectedDate = $0 })
+            HStack {
+                Text("\(Set(store.memos.map { Calendar.current.startOfDay(for: $0.date) }).count) 天有记录")
+                Spacer()
+                Text("\(store.tags.count) 个标签")
+            }.font(.caption).foregroundStyle(.secondary)
+        }.padding(16).background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+    }
+    private var captureBar: some View {
+        Button { route.compose = true } label: {
+            HStack(spacing: 13) {
+                Image(systemName: "square.and.pencil").font(.title3).foregroundStyle(.indigo)
+                Text(store.draft.isEmpty && store.draftPhotos.isEmpty ? "新建记录" : "继续草稿").font(.subheadline).foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: "plus").font(.headline).foregroundStyle(.indigo).frame(width: 32, height: 32)
+            }.padding(.horizontal, 14).padding(.vertical, 10).background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.06)))
+                .padding(.horizontal, 16).padding(.vertical, 10)
+        }.buttonStyle(.plain).background(.ultraThinMaterial)
+    }
+    private var pendingSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("\(store.pending.count) 条记录等待同步", systemImage: "icloud.and.arrow.up").font(.caption).foregroundStyle(.orange)
+                Spacer()
+                Button("重试") { Task { await store.syncPending() } }.font(.caption).disabled(store.syncing || store.loading)
+            }
+            ForEach(store.pending) { item in
+                Text(item.content).font(.subheadline).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                if item.id != store.pending.last?.id { Divider() }
+            }
+        }.padding(18).background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+struct HeatmapView: View {
+    var memos: [Memo]
+    var select: ((Date) -> Void)?
+    private let calendar = Calendar.current
+    var body: some View {
+        let counts = Dictionary(grouping: memos, by: { calendar.startOfDay(for: $0.date) }).mapValues(\.count)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 4) {
+                ForEach(0..<16, id: \.self) { week in
+                    VStack(spacing: 4) {
+                        ForEach(0..<7, id: \.self) { day in
+                            let date = calendar.date(byAdding: .day, value: -(111 - week * 7 - day), to: calendar.startOfDay(for: Date()))!
+                            let count = counts[date, default: 0]
+                            Button { select?(date) } label: {
+                                RoundedRectangle(cornerRadius: 2)
+                                    .fill(count == 0 ? Color.secondary.opacity(0.08) : Color.indigo.opacity(min(0.25 + Double(count) * 0.18, 1)))
+                                    .aspectRatio(1, contentMode: .fit)
+                            }.buttonStyle(.plain)
+                                .accessibilityLabel("\(date.formatted(date: .abbreviated, time: .omitted))，\(count) 条记录")
+                        }
+                    }
+                }
+            }
+            HStack { Text("最近 112 天"); Spacer(); Text("少"); ForEach(0..<4, id: \.self) { i in RoundedRectangle(cornerRadius: 2).fill(Color.indigo.opacity(0.15 + Double(i) * 0.25)).frame(width: 8, height: 8) }; Text("多") }.font(.system(size: 9)).foregroundStyle(.tertiary)
+        }
+    }
+}

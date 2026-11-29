@@ -1,0 +1,31 @@
+name: iPhone build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Generate project and test Core
+        run: |
+          python3 Scripts/generate_project.py
+          swift test
+      - name: Build unsigned release
+        run: |
+          xcodebuild -quiet -project Moliu.xcodeproj -scheme Moliu -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath DerivedDataPublic \
+            DEVELOPMENT_TEAM='' CODE_SIGNING_ALLOWED=NO build
+          mkdir -p .artifacts/Payload
+          cp -R DerivedDataPublic/Build/Products/Release-iphoneos/Moliu.app .artifacts/Payload/
+          cd .artifacts
+          /usr/bin/ditto -c -k --keepParent Payload Moliu-unsigned.ipa
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: Moliu-unsigned-iPhone
+          path: .artifacts/Moliu-unsigned.ipa
+          retention-days: 14

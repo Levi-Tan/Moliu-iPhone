@@ -1,0 +1,4 @@
+// Select your Personal Team in Xcode or copy Signing.local.xcconfig.example.
+DEVELOPMENT_TEAM =
+CODE_SIGN_STYLE = Automatic
+#include? "Signing.local.xcconfig"
