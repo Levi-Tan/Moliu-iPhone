@@ -95,6 +95,18 @@ import Foundation
         throw ClientError.unsupported
     }
 
+    /// Read the same account setting the web composer uses. Never infer PUBLIC from an unknown value.
+    public func defaultVisibility() async throws -> String {
+        let data = try await request("/" + account.user.name + "/settings/GENERAL")
+        struct Setting: Decodable {
+            struct General: Decodable { var memoVisibility: String? }
+            var generalSetting: General?
+        }
+        let setting = try JSONDecoder().decode(Setting.self, from: data)
+        let value = setting.generalSetting?.memoVisibility ?? "PRIVATE"
+        return ["PRIVATE", "PROTECTED", "PUBLIC"].contains(value) ? value : "PRIVATE"
+    }
+
     public func list(pageToken: String = "", state: String = "NORMAL") async throws -> (memos: [Memo], next: String) {
         let user = account.user.name.split(separator: "/").last.map(String.init) ?? ""
         // creator_id is used by the stable /api/v1 filter grammar.

@@ -37,6 +37,17 @@ final class MemosClientTests: XCTestCase {
         XCTAssertNotEqual(memo.date, .distantPast)
         XCTAssertNotNil(Memo.parseDate("2026-11-29T02:01:00Z"))
     }
+    @MainActor func testServerVisibilityAndUnknownFallback() async throws {
+        let client = client()
+        for value in ["PUBLIC", "PROTECTED", "PRIVATE", "SPACE", "unexpected"] {
+            MockURLProtocol.handler = { request in
+                XCTAssertEqual(request.url?.path, "/notes/api/users/1/settings/GENERAL")
+                return (200, ["generalSetting": ["memoVisibility": value]])
+            }
+            let actual = try await client.defaultVisibility()
+            XCTAssertEqual(actual, ["PUBLIC", "PROTECTED", "PRIVATE"].contains(value) ? value : "PRIVATE")
+        }
+    }
     @MainActor func testOnlyOwnMemosAndPagination() async throws {
         let client = client()
         MockURLProtocol.handler = { request in
@@ -123,4 +134,3 @@ final class MemosClientTests: XCTestCase {
         XCTAssertEqual(data, Data([0, 1, 2]))
     }
 }
-

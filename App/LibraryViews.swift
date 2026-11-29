@@ -150,11 +150,19 @@ struct SettingsView: View {
                     Button("立即同步", systemImage: "arrow.triangle.2.circlepath") { Task { await store.refresh() } }.disabled(store.loading || store.syncing || store.demo)
                     Button("导出文字备份", systemImage: "square.and.arrow.up") { exporting = true }
                 }
+                Section("收集选中文字") {
+                    Text("在快捷指令中新建：获取剪贴板 → 收集文字到墨流，将“剪贴板”传入文字参数。再到设置 → 辅助功能 → 触控 → 轻点背面，选中这条快捷指令。")
+                        .font(.subheadline)
+                    Text("之后在任意支持复制的 App 里，选中文字并复制，轻点背面即可打开墨流确认保存。也可把文字直接传给快捷指令；编辑器提供系统粘贴按钮。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("iOS 不允许普通 App 给其他 App 的“复制”菜单统一添加按钮。墨流不会在后台读取剪贴板。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("更快地记一条") {
                     Label("桌面 / 锁屏小组件：墨流 · 记一条", systemImage: "square.grid.2x2")
                     Label("快捷指令：搜索「记录一个想法」", systemImage: "command")
                     Label("操作按钮 / 轻点背面：运行该快捷指令", systemImage: "iphone.gen3.radiowaves.left.and.right")
-                    Text("小组件只负责打开输入框，不需要共享账号权限。新记录默认私密；离线时先保存到本机，联网后同步。") .font(.caption).foregroundStyle(.secondary)
+                    Text("新记录跟随网页端的默认可见性，可在编辑器修改。离线时保留最近同步的默认值。") .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
                     Button(store.demo ? "结束体验，连接 Memos" : "退出登录", role: .destructive) { logout = true }

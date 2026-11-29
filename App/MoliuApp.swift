@@ -22,11 +22,11 @@ import WidgetKit
                 .task(id: store.account?.key) { ai.activate(store.account?.key) }
                 .onChange(of: store.lastSync) { _, _ in Task { await ai.maybeAutomatic(store: store) } }
                 .onOpenURL { url in
-                    guard url.scheme == "moliu", url.host == "new" else { return }
-                    if let text = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "text" })?.value, !text.isEmpty {
-                        route.prefill = text
-                    }
-                    route.compose = true
+                    guard url.scheme?.lowercased() == "moliu", url.host?.lowercased() == "new" else { return }
+                    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                    let text = items.first(where: { $0.name == "text" })?.value ?? ""
+                    guard text.count <= 100_000 else { store.error = "收集文字过长，请分段添加。"; return }
+                    route.capture(text)
                 }
         }
     }
@@ -36,6 +36,10 @@ import WidgetKit
     static let shared = CaptureRoute()
     @Published var compose = false
     @Published var prefill = ""
+    @Published var captureID = UUID()
+    func capture(_ text: String) {
+        prefill = text; captureID = UUID(); compose = true
+    }
     @Published var insights = false
 }
 
@@ -46,6 +50,21 @@ struct QuickMemoIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult {
         CaptureRoute.shared.compose = true
         return .result()
+    }
+}
+struct CollectTextIntent: AppIntent {
+    static var title: LocalizedStringResource = "收集文字到墨流"
+    static var description = IntentDescription("把快捷指令输入的文字加入编辑器，确认后保存。可连接“获取剪贴板”并绑定轻点背面。")
+    static var openAppWhenRun = true
+    @Parameter(title: "文字") var text: String
+    @MainActor func perform() async throws -> some IntentResult {
+        guard text.count <= 100_000 else { throw CaptureError.tooLong }
+        CaptureRoute.shared.capture(text)
+        return .result()
+    }
+    enum CaptureError: LocalizedError {
+        case tooLong
+        var errorDescription: String? { "收集文字过长，请分段添加。" }
     }
 }
 struct MoliuShortcuts: AppShortcutsProvider {
@@ -72,7 +91,7 @@ struct RootView: View {
             Button("知道了") { store.error = nil }
         } message: { Text(store.error ?? "") }
         .sheet(isPresented: Binding(get: { route.compose && store.account != nil }, set: { route.compose = $0 })) {
-            ComposerView(initial: route.prefill).onDisappear { route.prefill = "" }
+            ComposerView(initial: route.prefill, captureID: route.captureID).onDisappear { route.prefill = "" }
         }
         .sheet(isPresented: $route.insights) { NavigationStack { AIWorkspaceView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { route.insights = false } } } } }
     }

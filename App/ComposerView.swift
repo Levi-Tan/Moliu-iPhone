@@ -7,8 +7,10 @@ struct ComposerView: View {
     @Environment(\.scenePhase) private var scenePhase
     var memo: Memo? = nil
     var initial: String = ""
+    var captureID: UUID? = nil
     @State private var text = ""
     @State private var visibility = "PRIVATE"
+    @State private var visibilityChosen = false
     @State private var busy = false
     @State private var tags = false
     @State private var confirmClose = false
@@ -55,6 +57,16 @@ struct ComposerView: View {
                 }
             }
             .onAppear(perform: initialize)
+            .onChange(of: captureID) { _, _ in
+                guard initialized, memo == nil, !initial.isEmpty else { return }
+                text += (text.isEmpty ? "" : "\n\n") + initial
+                saveNewDraft()
+            }
+            .task {
+                guard memo == nil else { return }
+                await store.refreshDefaultVisibility()
+                if !visibilityChosen { visibility = store.defaultVisibility }
+            }
             .task(id: text) {
                 guard memo == nil && initialized else { return }
                 do {
@@ -80,7 +92,7 @@ struct ComposerView: View {
 
     private var header: some View {
         HStack {
-            Picker("可见性", selection: $visibility) {
+            Picker("可见性", selection: Binding(get: { visibility }, set: { visibility = $0; visibilityChosen = true })) {
                 Text("仅自己可见").tag("PRIVATE")
                 Text("登录用户可见").tag("PROTECTED")
                 Text("公开").tag("PUBLIC")
@@ -165,6 +177,9 @@ struct ComposerView: View {
 
     private var formattingBar: some View {
         HStack(spacing: 22) {
+            PasteButton(payloadType: String.self) { values in
+                insert(values.joined(separator: "\n"))
+            }.labelStyle(.iconOnly).disabled(busy).accessibilityLabel("粘贴收集文字")
             if memo == nil && !store.demo {
                 PhotosPicker(selection: $photoSelection, maxSelectionCount: max(1, 6 - photos.count), matching: .images) {
                     if loadingPhotos { ProgressView() } else { Image(systemName: "photo") }
@@ -195,7 +210,7 @@ struct ComposerView: View {
         guard !initialized else { return }
         text = memo?.content ?? (initial.isEmpty ? store.draft : (store.draft.isEmpty ? initial : store.draft + "\n\n" + initial))
         photos = memo == nil ? store.draftPhotos : []
-        visibility = originalVisibility
+        visibility = memo?.visibility ?? store.defaultVisibility
         initialized = true
         #if DEBUG
         focused = !ProcessInfo.processInfo.arguments.contains("--capture")

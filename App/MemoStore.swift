@@ -12,13 +12,14 @@ import CryptoKit
     @Published var error: String?
     @Published var lastSync: Date?
     @Published var demo = false
+    @Published var defaultVisibility = "PRIVATE"
     @Published var draft = ""
     @Published var draftPhotos: [PendingPhoto] = []
     private var client: MemosClient?
     private let monitor = NWPathMonitor()
     private var generation = UUID()
     private let imageCache = NSCache<NSString, NSData>()
-    private struct Cache: Codable { var accountKey: String; var memos: [Memo]; var pending: [PendingMemo]; var draft: String; var lastSync: Date?; var draftPhotos: [PendingPhoto]? }
+    private struct Cache: Codable { var accountKey: String; var memos: [Memo]; var pending: [PendingMemo]; var draft: String; var lastSync: Date?; var draftPhotos: [PendingPhoto]?; var defaultVisibility: String? }
     private var cacheURL: URL? {
         guard let account else { return nil }
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Moliu", isDirectory: true)
@@ -39,6 +40,7 @@ import CryptoKit
     func activate(_ client: MemosClient) {
         generation = UUID(); self.client = client; account = client.account; demo = false
         archived = []; imageCache.removeAllObjects()
+        defaultVisibility = "PRIVATE"
         memos = []; pending = []; draft = ""; draftPhotos = []; lastSync = nil
         if let url = cacheURL, let data = try? Data(contentsOf: url) {
             do {
@@ -46,6 +48,7 @@ import CryptoKit
                 guard cache.accountKey == account?.key else { return }
                 memos = cache.memos; pending = cache.pending; draft = cache.draft; lastSync = cache.lastSync
                 draftPhotos = cache.draftPhotos ?? []
+                defaultVisibility = cache.defaultVisibility ?? "PRIVATE"
             } catch { self.error = "本地缓存读取失败，原文件已保留：\(error.localizedDescription)" }
         }
         let run = generation
@@ -65,7 +68,7 @@ import CryptoKit
         guard !demo, let url = cacheURL, let account else { return demo }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(Cache(accountKey: account.key, memos: memos, pending: pending, draft: draft, lastSync: lastSync, draftPhotos: draftPhotos))
+            let data = try JSONEncoder().encode(Cache(accountKey: account.key, memos: memos, pending: pending, draft: draft, lastSync: lastSync, draftPhotos: draftPhotos, defaultVisibility: defaultVisibility))
             try data.write(to: url, options: [.atomic, .completeFileProtection])
             return true
         } catch { self.error = "无法保存到本机，请保留编辑器中的文字：\(error.localizedDescription)"; return false }
@@ -82,6 +85,7 @@ import CryptoKit
             guard generation == run else { return }
             client.account.user = user; account = client.account
             try Vault.save(client.account)
+            await refreshDefaultVisibility()
             try await flush(client: client, run: run)
             guard generation == run else { return }
             var all: [Memo] = []; var token = ""; var seen = Set<String>()
@@ -95,6 +99,13 @@ import CryptoKit
             memos = Dictionary(all.map { ($0.name, $0) }, uniquingKeysWith: { _, new in new }).values.sorted { $0.date > $1.date }
             lastSync = Date(); _ = persist()
         } catch { if generation == run { self.error = error.localizedDescription } }
+    }
+    /// Keep the last known account default when offline or using an older server.
+    func refreshDefaultVisibility() async {
+        guard let client, !demo else { return }
+        let run = generation
+        guard let value = try? await client.defaultVisibility(), generation == run else { return }
+        defaultVisibility = value; _ = persist()
     }
     func enqueue(_ content: String, photos: [PendingPhoto] = [], visibility: String = "PRIVATE") async -> Bool {
         var text = content.trimmingCharacters(in: .whitespacesAndNewlines)
